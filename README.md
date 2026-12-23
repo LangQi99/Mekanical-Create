@@ -29,9 +29,9 @@
 
 <div align="center">
 
-<img src="docs/img/factory-output-lock.png" alt="在右侧第一个输出槽锁定目标产物" width="760">
+<img src="docs/img/factory-interface.png" alt="精英通用动力工厂界面" width="760">
 
-<sub>第一个输出槽已标记目标产物。成品取走后，淡色图标仍会保留。</sub>
+<sub>精英通用动力工厂：16 格无序输入、4 格缓冲输出、独立能量槽与完整 Mekanism 侧面配置</sub>
 
 </div>
 
