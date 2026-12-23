@@ -3,6 +3,11 @@ package io.github.langqi99.mekanicalcreate.content;
 import com.simibubi.create.content.kinetics.base.IRotate;
 import com.simibubi.create.content.processing.recipe.ProcessingRecipe;
 import io.github.langqi99.mekanicalcreate.MekanicalCreate;
+import java.lang.reflect.GenericArrayType;
+import java.lang.reflect.ParameterizedType;
+import java.lang.reflect.Type;
+import java.lang.reflect.TypeVariable;
+import java.lang.reflect.WildcardType;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -15,11 +20,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.function.Consumer;
-import java.lang.reflect.GenericArrayType;
-import java.lang.reflect.ParameterizedType;
-import java.lang.reflect.Type;
-import java.lang.reflect.TypeVariable;
-import java.lang.reflect.WildcardType;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
@@ -51,6 +51,10 @@ public final class CreateFamilyRecipeDiscovery {
 
     public static synchronized void clearCache() {
         CACHE.clear();
+    }
+
+    public static synchronized void clearCache(RecipeManager manager) {
+        CACHE.remove(manager);
     }
 
     static List<DynamicModuleProfile> profiles(Level level) {
@@ -122,7 +126,7 @@ public final class CreateFamilyRecipeDiscovery {
                         .map(binding -> binding.id().toString())
                         .toList()
                         + " @ " + (profile.kinetic()
-                        ? StressEnergyConverter.energyPerTick(profile.module(), 1) + " FE/t"
+                        ? StressEnergyConverter.energyPerTick(profile.module(), 1) + " J/t"
                         : "native FE")
                         + (profile.chargesItems() ? " + item charging" : ""))
                 .toList();
@@ -166,7 +170,9 @@ public final class CreateFamilyRecipeDiscovery {
         List<ModuleCandidate> result = new ArrayList<>();
         for (Block block : BuiltInRegistries.BLOCK) {
             ResourceLocation id = BuiltInRegistries.BLOCK.getKey(block);
-            if (id.getNamespace().equals("create")
+            // Our own factories host modules. Inspecting them as modules would also
+            // load client-only Mekanism method signatures on a dedicated server.
+            if (id.getNamespace().equals("create") || id.getNamespace().equals(MekanicalCreate.MOD_ID)
                     || !familyNamespaces.contains(id.getNamespace())) {
                 continue;
             }

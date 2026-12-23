@@ -6,6 +6,17 @@ import org.junit.jupiter.api.Test;
 
 class FactorySpeedScheduleTest {
     @Test
+    void stackCoresOnlyWidenBatchesWithinTheExistingPowerBudget() {
+        for (int cores = 0; cores <= 6; cores++) {
+            assertEquals(1 << cores, FactorySpeedSchedule.batchLimit(cores, 100_000L, 128));
+        }
+        assertEquals(64, FactorySpeedSchedule.batchLimit(125, 100_000L, 128));
+        assertEquals(0, FactorySpeedSchedule.batchLimit(8, 127L, 128));
+        assertEquals(3, FactorySpeedSchedule.batchLimit(8, 511L, 128));
+        assertEquals(1, FactorySpeedSchedule.batchLimit(-1, 100_000L, 128));
+    }
+
+    @Test
     void speedBeforeOneTickBoundaryDoesNotLoseRoundedWork() {
         // 13 units per tick on a 100-unit recipe is 13 outputs in 100 ticks,
         // not the old ceil(100 / 13) = 8 tick cadence (12 outputs).

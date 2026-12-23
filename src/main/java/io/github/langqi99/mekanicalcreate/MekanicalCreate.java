@@ -1,15 +1,17 @@
 package io.github.langqi99.mekanicalcreate;
 
 import com.mojang.logging.LogUtils;
-import io.github.langqi99.mekanicalcreate.content.CreateFamilyRecipeDiscovery;
-import io.github.langqi99.mekanicalcreate.content.MekanicalFactoryMultiblockData;
+import io.github.langqi99.mekanicalcreate.content.MachineShaftPlacement;
 import io.github.langqi99.mekanicalcreate.content.MekanicalFactoryMultiblockCache;
+import io.github.langqi99.mekanicalcreate.content.MekanicalFactoryMultiblockData;
 import io.github.langqi99.mekanicalcreate.content.MekanicalFactoryValidator;
+import io.github.langqi99.mekanicalcreate.content.OutputLockPayload;
 import io.github.langqi99.mekanicalcreate.content.SimulationRecipeResolver;
 import io.github.langqi99.mekanicalcreate.registry.ModBlockEntities;
 import io.github.langqi99.mekanicalcreate.registry.ModBlocks;
 import io.github.langqi99.mekanicalcreate.registry.ModItems;
 import io.github.langqi99.mekanicalcreate.registry.ModMenus;
+import io.github.langqi99.mekanicalcreate.registry.ModStress;
 import mekanism.common.lib.multiblock.MultiblockManager;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
@@ -17,7 +19,10 @@ import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.OnDatapackSyncEvent;
 import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.eventbus.api.IEventBus;
+import net.minecraftforge.fml.ModLoadingContext;
 import net.minecraftforge.fml.common.Mod;
+import net.minecraftforge.fml.config.ModConfig;
+import net.minecraftforge.fml.event.lifecycle.FMLCommonSetupEvent;
 import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
 import org.slf4j.Logger;
 
@@ -31,10 +36,14 @@ public final class MekanicalCreate {
 
     public MekanicalCreate() {
         IEventBus modBus = FMLJavaModLoadingContext.get().getModEventBus();
+        ModLoadingContext.get().registerConfig(ModConfig.Type.COMMON, MekanicalConfig.SPEC);
         ModBlocks.register(modBus);
         ModBlockEntities.register(modBus);
         ModMenus.register(modBus);
         ModItems.register(modBus);
+        ModStress.register(modBus);
+        OutputLockPayload.register();
+        modBus.addListener((FMLCommonSetupEvent event) -> event.enqueueWork(MachineShaftPlacement::register));
         MinecraftForge.EVENT_BUS.addListener(this::onDatapackSync);
         MinecraftForge.EVENT_BUS.addListener(this::registerCommands);
     }
@@ -48,9 +57,9 @@ public final class MekanicalCreate {
         }
         // RecipeManager is reused across /reload, so discard all discovered
         // addon bindings and resolver catalogs after an actual server reload.
-        CreateFamilyRecipeDiscovery.clearCache();
-        SimulationRecipeResolver.clearCache();
-        SimulationRecipeResolver.prewarm(event.getPlayerList().getServer().overworld());
+        var level = event.getPlayerList().getServer().overworld();
+        SimulationRecipeResolver.clearCache(level.getRecipeManager());
+        SimulationRecipeResolver.prewarm(level);
     }
 
     private void registerCommands(RegisterCommandsEvent event) {

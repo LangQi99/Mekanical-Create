@@ -7,6 +7,7 @@ issueTrackerURL="https://github.com/LangQi99/Mekanical-Create/issues"
 modId="${mod_id}"
 version="${mod_version}"
 displayName="${mod_name}"
+updateJSONURL="https://raw.githubusercontent.com/LangQi99/Mekanical-Create/main/docs/update.json"
 displayURL="https://github.com/LangQi99/Mekanical-Create"
 authors="LangQi99"
 description='''
@@ -48,3 +49,10 @@ mandatory=false
 versionRange="[15.20,16)"
 ordering="AFTER"
 side="CLIENT"
+
+[[dependencies.${mod_id}]]
+modId="mekanism_extras"
+mandatory=false
+versionRange="[1.5.0,)"
+ordering="AFTER"
+side="BOTH"

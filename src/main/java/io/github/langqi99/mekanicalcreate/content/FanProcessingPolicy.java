@@ -7,8 +7,8 @@ import com.simibubi.create.infrastructure.config.AllConfigs;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
-import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.crafting.RecipeType;
 
@@ -27,7 +27,7 @@ final class FanProcessingPolicy {
     // Fan batches are sized against these actual item slots. The number of
     // accepted input stacks is deliberately not capped: one recipe can produce
     // multiple stacks, while several inputs can merge into the same output.
-    static final int OUTPUT_SLOT_COUNT = 4;
+    static final int OUTPUT_SLOT_COUNT = OutputLocks.COUNT;
 
     private FanProcessingPolicy() {
     }
@@ -69,14 +69,6 @@ final class FanProcessingPolicy {
         int steps = Math.max(1, (Math.max(1, stackCount) - 1) / ITEMS_PER_TIME_STEP + 1);
         long createDuration = Math.max(0L, fanProcessingTime) * steps + 1L;
         return (int) Math.max(1L, Math.min(Integer.MAX_VALUE, createDuration));
-    }
-
-    /** Pure helper kept visible for deterministic round-robin unit tests. */
-    static int rotationIndex(long persistedCursor, int plannedAdvances, int optionCount) {
-        if (optionCount <= 0) {
-            throw new IllegalArgumentException("optionCount must be positive");
-        }
-        return (int) Math.floorMod(persistedCursor + plannedAdvances, optionCount);
     }
 
     static boolean shouldSnapshotAtCompletion(boolean fanProcessing,

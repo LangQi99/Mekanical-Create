@@ -1,0 +1,18 @@
+{
+  "required": true,
+  "refmap": "mekanicalcreate.refmap.json",
+  "minVersion": "0.8",
+  "package": "io.github.langqi99.mekanicalcreate.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "client": ["FactoryCountMixin"],
+  "mixins": [
+    "RecipeManagerAccessor",
+    "KineticNetworkMixin",
+    "KineticSourceMixin",
+    "KineticValidationMixin",
+    "RotationPropagatorMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

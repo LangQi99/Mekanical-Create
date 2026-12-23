@@ -2,9 +2,9 @@ package io.github.langqi99.mekanicalcreate.content;
 
 import com.simibubi.create.content.processing.recipe.ProcessingOutput;
 import io.github.langqi99.mekanicalcreate.MekanicalCreate;
+import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
-import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
@@ -40,6 +40,10 @@ final class CreateSifterCompat {
 
     static synchronized void clearCache() {
         CACHE.clear();
+    }
+
+    static synchronized void clearCache(RecipeManager manager) {
+        CACHE.remove(manager);
     }
 
     static boolean isSifterModule(ItemStack stack) {

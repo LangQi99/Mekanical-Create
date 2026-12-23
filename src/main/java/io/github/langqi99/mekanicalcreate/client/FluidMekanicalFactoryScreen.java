@@ -1,7 +1,7 @@
 package io.github.langqi99.mekanicalcreate.client;
 
-import io.github.langqi99.mekanicalcreate.content.MekanicalFactoryControllerBlockEntity;
 import io.github.langqi99.mekanicalcreate.content.MekanicalFactoryContainer;
+import io.github.langqi99.mekanicalcreate.content.MekanicalFactoryControllerBlockEntity;
 import io.github.langqi99.mekanicalcreate.content.MekanicalFactoryGuiLayout;
 import java.util.ArrayList;
 import java.util.List;
@@ -48,6 +48,7 @@ public final class FluidMekanicalFactoryScreen extends GuiMekanismTile<
     @Override
     protected void addGuiElements() {
         super.addGuiElements();
+        OutputLockWidget.add(this, menu, tile, this::addRenderableWidget);
         inputGauges.clear();
         outputGauges.clear();
         addRenderableWidget(new GuiVerticalPowerBar(this, tile.getEnergyContainer(),

@@ -6,6 +6,8 @@ import io.github.langqi99.mekanicalcreate.content.MekanicalFactoryControllerBloc
 import io.github.langqi99.mekanicalcreate.content.MekanicalFactoryPortBlockEntity;
 import io.github.langqi99.mekanicalcreate.content.MekanicalFactoryUpgradeCoreBlockEntity;
 import io.github.langqi99.mekanicalcreate.content.SimulationChamberBlockEntity;
+import java.util.Optional;
+import mekanism.common.registration.impl.BlockRegistryObject;
 import mekanism.common.registration.impl.TileEntityTypeDeferredRegister;
 import mekanism.common.registration.impl.TileEntityTypeRegistryObject;
 import mekanism.common.tile.base.TileEntityMekanism;
@@ -97,6 +99,20 @@ public final class ModBlockEntities {
             .clientTicker(TileEntityMekanism::tickClient)
             .serverTicker(TileEntityMekanism::tickServer)
             .build();
+
+    static final Optional<TileEntityTypeRegistryObject<MekanicalFactoryUpgradeCoreBlockEntity>> MEKANICAL_FACTORY_STACK_CORE =
+            ModBlocks.MEKANICAL_FACTORY_STACK_CORE.map(block -> TYPES.builder(block,
+                            (pos, state) -> new MekanicalFactoryUpgradeCoreBlockEntity(block, pos, state))
+                    .clientTicker(TileEntityMekanism::tickClient)
+                    .serverTicker(TileEntityMekanism::tickServer)
+                    .build());
+
+    static TileEntityTypeRegistryObject<SimulationChamberBlockEntity> registerMachine(BlockRegistryObject<?, ?> block) {
+        return TYPES.builder(block, (pos, state) -> new SimulationChamberBlockEntity(block, pos, state))
+                .clientTicker(TileEntityMekanism::tickClient)
+                .serverTicker(TileEntityMekanism::tickServer)
+                .build();
+    }
 
     private ModBlockEntities() {
     }

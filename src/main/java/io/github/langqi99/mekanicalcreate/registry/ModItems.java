@@ -16,10 +16,12 @@ public final class ModItems {
             .icon(() -> ModBlocks.SIMULATION_CHAMBER.asItem().getDefaultInstance())
             .displayItems((parameters, output) -> {
                 output.accept(ModBlocks.SIMULATION_CHAMBER.asItem());
+                output.accept(ModStress.STRESS_PORT_ITEM.get());
                 output.accept(ModBlocks.FLUID_MEKANICAL_FACTORY.asItem());
                 output.accept(ModBlocks.MEKANICAL_FACTORY_CASING.asItem());
                 output.accept(ModBlocks.MEKANICAL_FACTORY_PORT.asItem());
                 output.accept(ModBlocks.MEKANICAL_FACTORY_SPEED_CORE.asItem());
+                ModBlocks.MEKANICAL_FACTORY_STACK_CORE.ifPresent(core -> output.accept(core.asItem()));
                 output.accept(ModBlocks.MEKANICAL_FACTORY_ENERGY_CORE.asItem());
                 output.accept(ModBlocks.MEKANICAL_FACTORY_FLUID_CORE.asItem());
                 output.accept(ModBlocks.MEKANICAL_FACTORY_CATALYST_CORE.asItem());
@@ -27,6 +29,7 @@ public final class ModItems {
                 output.accept(ModBlocks.ADVANCED_MEKANICAL_FACTORY.asItem());
                 output.accept(ModBlocks.ELITE_MEKANICAL_FACTORY.asItem());
                 output.accept(ModBlocks.ULTIMATE_MEKANICAL_FACTORY.asItem());
+                FactoryAddons.extended().forEach(factory -> output.accept(factory.block().asItem()));
             })
             .build());
 

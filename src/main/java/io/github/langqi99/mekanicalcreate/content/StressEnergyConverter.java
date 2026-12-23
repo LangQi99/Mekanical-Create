@@ -11,7 +11,7 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.EntityBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 
-/** Converts Create's configured stress impact into factory FE/t. */
+/** Converts Create's configured stress impact into factory J/t. */
 final class StressEnergyConverter {
     static final int VIRTUAL_RPM = 64;
     static final int STRESS_UNITS_PER_FE = 4;
@@ -48,7 +48,7 @@ final class StressEnergyConverter {
         // Create addons may override calculateStressApplied() without adding
         // their machine to BlockStressValues. Instantiate a detached block
         // entity so those machines still contribute their real configured
-        // stress impact instead of falling back to the minimum FE cost.
+        // stress impact instead of falling back to the minimum energy cost.
         if (block instanceof EntityBlock entityBlock) {
             try {
                 BlockEntity blockEntity = entityBlock.newBlockEntity(

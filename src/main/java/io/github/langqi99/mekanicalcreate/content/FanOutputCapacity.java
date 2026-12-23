@@ -3,6 +3,7 @@ package io.github.langqi99.mekanicalcreate.content;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Supplier;
+import java.util.function.ToIntFunction;
 import net.minecraft.world.item.ItemStack;
 
 /**
@@ -13,10 +14,16 @@ import net.minecraft.world.item.ItemStack;
  * output only when every result fits.</p>
  */
 final class FanOutputCapacity {
-    private static final int DEFAULT_SLOT_LIMIT = 64;
+    private final ToIntFunction<ItemStack> limit;
     private final StackedOutputCapacity<ItemKey> contents;
 
-    FanOutputCapacity(int slotCount, List<ItemStack> initialContents) {
+    static int defaultLimit(ItemStack stack) {
+        return Math.min(64, stack.getMaxStackSize());
+    }
+
+    FanOutputCapacity(int slotCount, List<ItemStack> initialContents, OutputLocks locks,
+                      ToIntFunction<ItemStack> limit) {
+        this.limit = limit;
         if (slotCount <= 0) {
             throw new IllegalArgumentException("slotCount must be positive");
         }
@@ -24,9 +31,10 @@ final class FanOutputCapacity {
             throw new IllegalArgumentException("initial contents exceed slot count");
         }
         List<StackedOutputCapacity.Stack<ItemKey>> initial = initialContents.stream()
-                .map(FanOutputCapacity::describe)
+                .map(this::describe)
                 .toList();
-        contents = new StackedOutputCapacity<>(slotCount, initial);
+        contents = new StackedOutputCapacity<>(slotCount, initial,
+                (slot, key) -> !locks.enabled() || locks.accepts(slot, key.exemplar.getItem()));
     }
 
     StackedOutputCapacity.Admission<List<ItemStack>> admit(
@@ -34,22 +42,22 @@ final class FanOutputCapacity {
             Supplier<List<ItemStack>> roller,
             boolean batchAlreadyAccepted) {
         return contents.admit(possibleResults.stream()
-                        .map(FanOutputCapacity::describe)
+                        .map(this::describe)
                         .toList(),
                 () -> {
                     List<ItemStack> rolled = roller.get();
                     return new StackedOutputCapacity.RolledOutput<>(rolled.stream()
-                            .map(FanOutputCapacity::describe)
+                            .map(this::describe)
                             .toList(), rolled);
                 }, batchAlreadyAccepted);
     }
 
-    private static StackedOutputCapacity.Stack<ItemKey> describe(ItemStack stack) {
+    private StackedOutputCapacity.Stack<ItemKey> describe(ItemStack stack) {
         if (stack.isEmpty()) {
             return StackedOutputCapacity.Stack.empty();
         }
         return new StackedOutputCapacity.Stack<>(new ItemKey(stack), stack.getCount(),
-                Math.min(DEFAULT_SLOT_LIMIT, stack.getMaxStackSize()));
+                limit.applyAsInt(stack));
     }
 
     private static final class ItemKey {

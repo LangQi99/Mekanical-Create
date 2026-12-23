@@ -47,6 +47,16 @@ tasks.named('processResources').configure {
 }
 
 repositories {
+    exclusiveContent {
+        forRepository {
+            ivy {
+                url = 'https://github.com/lostmyself8/Mekanism-Extras/releases/download'
+                patternLayout { artifact 'v1.5.0-1.20.1/[artifact]-[revision]-dev.jar' }
+                metadataSources { artifact() }
+            }
+        }
+        filter { includeGroup 'com.jerry.mekanism_extras' }
+    }
     maven { url = 'https://api.modrinth.com/maven' }
     maven { url = 'https://maven.createmod.net' }
     maven { url = 'https://maven.ithundxr.dev/snapshots' }
@@ -93,6 +103,7 @@ legacyForge {
         // By default, the server will crash when no gametests are provided.
         // The gametest system is also enabled by default for other run configs under the /test command.
         gameTestServer {
+            gameDirectory = project.file("build/gametest-" + (project.hasProperty("withExtras") ? "extras" : "base"))
             type = "gameTestServer"
             systemProperty 'forge.enabledGameTestNamespaces', project.mod_id
         }
@@ -151,10 +162,21 @@ dependencies {
     modRuntimeOnly "dev.engine-room.flywheel:flywheel-forge-${minecraft_version}:${flywheel_version}"
     modRuntimeOnly "dev.engine-room.vanillin:vanillin-forge-${minecraft_version}:${vanillin_version}"
     modImplementation "com.tterrag.registrate:Registrate:${registrate_version}"
+    annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
+    annotationProcessor "io.github.llamalad7:mixinextras-common:${mixin_extras_version}"
+    compileOnly "io.github.llamalad7:mixinextras-common:${mixin_extras_version}"
     implementation "io.github.llamalad7:mixinextras-forge:${mixin_extras_version}"
 
     // Mekanism supplies the power/logistics ecosystem this addon is designed for.
     modImplementation "mekanism:Mekanism:${mekanism_version}"
+
+    // Upstream Forge development jar is already in the named namespace.
+    def extras = 'com.jerry.mekanism_extras:mekanism_extras:1.20.1-1.5.0'
+    compileOnly extras
+    if (providers.gradleProperty('withExtras').isPresent()) {
+        runtimeOnly extras
+        modRuntimeOnly "mekanism:Mekanism:${mekanism_version}:generators"
+    }
 
     // JEI is optional for players, but available in development for recipe-integration testing.
     modImplementation "mezz.jei:jei-${minecraft_version}-forge:${jei_version}"
@@ -222,9 +244,8 @@ def validatedModId = mod_id.toString()
 def blockstateFiles = fileTree(blockstatesDirectory) {
     include '*.json'
 }
-def blockLootFiles = fileTree(blockLootDirectory) {
-    include '*.json'
-}
+def blockLootFiles = files(fileTree(blockLootDirectory) { include '*.json' },
+        fileTree("src/main/resources/extras/data/${mod_id}/loot_tables/blocks") { include '*.json' })
 
 tasks.register('validateBlockDrops') {
     group = 'verification'
@@ -241,7 +262,7 @@ tasks.register('validateBlockDrops') {
             it.name.substring(0, it.name.length() - '.json'.length())
         }.toSet()
         def pickaxeTag = new groovy.json.JsonSlurper().parse(pickaxeTagFile)
-        def pickaxeIds = pickaxeTag.values.findAll {
+        def pickaxeIds = pickaxeTag.values.collect { it instanceof Map ? it.id : it }.findAll {
             it instanceof String && it.startsWith("${validatedModId}:")
         }.collect { it.substring(it.indexOf(':') + 1) }.toSet()
 
@@ -283,4 +304,13 @@ idea {
         downloadSources = true
         downloadJavadoc = true
     }
+}
+
+mixin {
+    add sourceSets.main, 'mekanicalcreate.refmap.json'
+    config 'mekanicalcreate.mixins.json'
+}
+
+tasks.named('jar', Jar).configure {
+    manifest.attributes('MixinConfigs': 'mekanicalcreate.mixins.json')
 }

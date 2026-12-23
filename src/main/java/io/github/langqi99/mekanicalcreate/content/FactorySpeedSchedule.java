@@ -8,9 +8,17 @@ package io.github.langqi99.mekanicalcreate.content;
  * neither a rounded duration nor the one-tick floor discards throughput.</p>
  */
 final class FactorySpeedSchedule {
+    // Mekanism Extras 1.5.0 for Forge registers STACK with a maximum of six.
+    static final int MAX_STACK_CORES = 6;
     private static final long SPEED_DENOMINATOR = 4L;
 
     private FactorySpeedSchedule() {
+    }
+
+    // A stack core widens a recipe batch. It must never advance the clock.
+    static int batchLimit(int stackCores, long availableEnergy, long energyPerOperationTick) {
+        int max = 1 << Math.min(MAX_STACK_CORES, Math.max(stackCores, 0));
+        return (int) Math.min(max, Math.max(0, availableEnergy) / Math.max(1, energyPerOperationTick));
     }
 
     static long workPerTick(int speedCoreCount) {

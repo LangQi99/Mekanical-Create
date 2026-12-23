@@ -16,6 +16,7 @@ import net.minecraft.nbt.CompoundTag;
  * so removal hooks cannot empty the old slot objects before restoration.
  */
 final class SimulationChamberUpgradeData extends MachineUpgradeData {
+    final OutputLocks outputLocks;
     final FloatingLong storedEnergy;
     final CompoundTag energySlotData;
     final List<CompoundTag> inputSlotData;
@@ -24,9 +25,10 @@ final class SimulationChamberUpgradeData extends MachineUpgradeData {
     SimulationChamberUpgradeData(boolean redstone, RedstoneControl controlType,
                                  IEnergyContainer energyContainer, int[] progress,
                                  EnergyInventorySlot energySlot, List<IInventorySlot> inputSlots,
-                                 List<IInventorySlot> outputSlots, List<ITileComponent> components) {
+                                 List<IInventorySlot> outputSlots, List<ITileComponent> components, OutputLocks outputLocks) {
         super(redstone, controlType, energyContainer, progress, energySlot,
                 inputSlots, outputSlots, false, components);
+        this.outputLocks = outputLocks;
         storedEnergy = energyContainer.getEnergy().copy();
         energySlotData = energySlot.serializeNBT().copy();
         inputSlotData = inputSlots.stream()

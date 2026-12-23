@@ -12,6 +12,7 @@ public final class MekanicalFactoryGuiLayout {
     public static final int ENERGY_SLOT_Y = 84;
 
     public static final int SLOT_SIZE = 18;
+    public static final int OUTPUT_LOCK_WIDTH = 10;
     public static final int GROUP_GAP = 5;
     public static final int PROCESS_START_X = 35;
     public static final int PROCESS_START_Y = 24;
@@ -111,7 +112,7 @@ public final class MekanicalFactoryGuiLayout {
     }
 
     public static int imageWidth(int tankCount, int catalystSlotCount) {
-        return Math.max(176, outputSlotX(tankCount, catalystSlotCount, 0)
+        return OUTPUT_LOCK_WIDTH + Math.max(176, outputSlotX(tankCount, catalystSlotCount, 0)
                 + SLOT_SIZE + RIGHT_MARGIN);
     }
 

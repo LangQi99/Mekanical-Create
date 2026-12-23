@@ -2,7 +2,9 @@ package io.github.langqi99.mekanicalcreate.registry;
 
 import io.github.langqi99.mekanicalcreate.MekanicalCreate;
 import io.github.langqi99.mekanicalcreate.ModLang;
+import io.github.langqi99.mekanicalcreate.content.BlockMekanicalFactoryController;
 import io.github.langqi99.mekanicalcreate.content.BlockMekanicalFactoryPort;
+import io.github.langqi99.mekanicalcreate.content.BlockMekanicalMachine;
 import io.github.langqi99.mekanicalcreate.content.MekanicalFactoryCasingBlockEntity;
 import io.github.langqi99.mekanicalcreate.content.MekanicalFactoryControllerBlockEntity;
 import io.github.langqi99.mekanicalcreate.content.MekanicalFactoryPortBlockEntity;
@@ -10,6 +12,7 @@ import io.github.langqi99.mekanicalcreate.content.MekanicalFactoryUpgradeCoreBlo
 import io.github.langqi99.mekanicalcreate.content.ModBlockShapes;
 import io.github.langqi99.mekanicalcreate.content.SimulationChamberBlockEntity;
 import java.util.EnumSet;
+import java.util.Optional;
 import mekanism.api.Upgrade;
 import mekanism.api.tier.BaseTier;
 import mekanism.common.block.attribute.AttributeStateFacing;
@@ -18,16 +21,17 @@ import mekanism.common.block.attribute.AttributeUpgradeable;
 import mekanism.common.block.attribute.Attributes;
 import mekanism.common.block.prefab.BlockBasicMultiblock;
 import mekanism.common.block.prefab.BlockTile;
-import mekanism.common.content.blocktype.BlockTypeTile;
 import mekanism.common.content.blocktype.BlockTypeTile.BlockTileBuilder;
-import mekanism.common.item.block.machine.ItemBlockMachine;
+import mekanism.common.content.blocktype.BlockTypeTile;
 import mekanism.common.item.block.ItemBlockTooltip;
+import mekanism.common.item.block.machine.ItemBlockMachine;
 import mekanism.common.registration.impl.BlockDeferredRegister;
 import mekanism.common.registration.impl.BlockRegistryObject;
 import mekanism.common.registries.MekanismSounds;
 import mekanism.common.tier.FactoryTier;
 import net.minecraft.world.level.material.MapColor;
 import net.minecraftforge.eventbus.api.IEventBus;
+import net.minecraftforge.fml.ModList;
 
 public final class ModBlocks {
     private static final BlockDeferredRegister BLOCKS = new BlockDeferredRegister(MekanicalCreate.MOD_ID);
@@ -49,7 +53,7 @@ public final class ModBlocks {
             BlockTile<SimulationChamberBlockEntity, BlockTypeTile<SimulationChamberBlockEntity>>,
             ItemBlockMachine> SIMULATION_CHAMBER =
             BLOCKS.register("simulation_chamber",
-                    () -> new BlockTile<>(SIMULATION_CHAMBER_TYPE, properties -> properties.mapColor(MapColor.METAL)),
+                    () -> new BlockMekanicalMachine<>(SIMULATION_CHAMBER_TYPE, properties -> properties.mapColor(MapColor.METAL)),
                     ItemBlockMachine::new);
 
     public static final BlockTypeTile<MekanicalFactoryControllerBlockEntity> FLUID_MEKANICAL_FACTORY_TYPE =
@@ -66,8 +70,7 @@ public final class ModBlocks {
             BlockBasicMultiblock<MekanicalFactoryControllerBlockEntity>,
             ItemBlockTooltip<BlockBasicMultiblock<MekanicalFactoryControllerBlockEntity>>> FLUID_MEKANICAL_FACTORY =
             BLOCKS.register("fluid_mekanical_factory",
-                    () -> new BlockBasicMultiblock<>(FLUID_MEKANICAL_FACTORY_TYPE,
-                            properties -> properties.mapColor(MapColor.METAL)),
+                    () -> new BlockMekanicalFactoryController(FLUID_MEKANICAL_FACTORY_TYPE),
                     block -> new ItemBlockTooltip<>(block));
 
     public static final BlockTypeTile<MekanicalFactoryCasingBlockEntity> MEKANICAL_FACTORY_CASING_TYPE =
@@ -196,18 +199,24 @@ public final class ModBlocks {
                 .withCustomShape(ModBlockShapes.SIMULATION_CHAMBER).build();
     }
 
-    private static BlockRegistryObject<
+    static BlockRegistryObject<
             BlockTile<SimulationChamberBlockEntity, BlockTypeTile<SimulationChamberBlockEntity>>,
             ItemBlockMachine> registerFactory(String name, BlockTypeTile<SimulationChamberBlockEntity> type) {
         return BLOCKS.register(name,
-                () -> new BlockTile<>(type, properties -> properties.mapColor(MapColor.METAL)),
+                () -> new BlockMekanicalMachine<>(type, properties -> properties.mapColor(MapColor.METAL)),
                 ItemBlockMachine::new);
     }
+
+    public static final Optional<BlockRegistryObject<?, ?>> MEKANICAL_FACTORY_STACK_CORE =
+            ModList.get().isLoaded("mekanism_extras") ? Optional.of(registerCore("mekanical_factory_stack_core",
+                    coreType(() -> ModBlockEntities.MEKANICAL_FACTORY_STACK_CORE.orElseThrow(),
+                            ModLang.DESCRIPTION_MEKANICAL_FACTORY_STACK_CORE))) : Optional.empty();
 
     private ModBlocks() {
     }
 
     public static void register(IEventBus bus) {
+        FactoryAddons.register(bus);
         BLOCKS.register(bus);
     }
 }

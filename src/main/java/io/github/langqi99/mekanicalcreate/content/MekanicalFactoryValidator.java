@@ -4,9 +4,9 @@ import io.github.langqi99.mekanicalcreate.registry.ModBlocks;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import mekanism.common.lib.math.voxel.VoxelCuboid;
 import mekanism.common.lib.multiblock.CuboidStructureValidator;
-import mekanism.common.lib.multiblock.FormationProtocol;
 import mekanism.common.lib.multiblock.FormationProtocol.CasingType;
 import mekanism.common.lib.multiblock.FormationProtocol.FormationResult;
+import mekanism.common.lib.multiblock.FormationProtocol;
 import mekanism.common.registries.MekanismBlocks;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
@@ -19,9 +19,10 @@ public final class MekanicalFactoryValidator extends CuboidStructureValidator<Me
     private static final VoxelCuboid MIN_SIZE = new VoxelCuboid(3, 3, 3);
     private static final VoxelCuboid MAX_SIZE = new VoxelCuboid(7, 7, 7);
 
-    private boolean foundController;
+    private BlockPos controllerPos;
     private boolean foundPort;
     private int speedCores;
+    private int stackCores;
     private int energyCores;
     private int fluidCores;
     private int catalystCores;
@@ -35,12 +36,13 @@ public final class MekanicalFactoryValidator extends CuboidStructureValidator<Me
                                               BlockPos pos, BlockState state,
                                               CasingType type, boolean needsFrame) {
         BlockEntity tile = (BlockEntity) structure.getTile(pos);
-        boolean controller = tile instanceof MekanicalFactoryControllerBlockEntity;
-        if (foundController && controller) {
-            return FormationResult.fail(Component.translatable(
-                    "multiblock.mekanicalcreate.invalid.controller_conflict"), true);
+        if (tile instanceof MekanicalFactoryControllerBlockEntity) {
+            if (controllerPos != null) {
+                return FormationResult.fail(Component.translatable(
+                        "multiblock.mekanicalcreate.invalid.controller_conflict"), true);
+            }
+            controllerPos = pos.immutable();
         }
-        foundController |= controller;
         foundPort |= tile instanceof MekanicalFactoryPortBlockEntity;
         return super.validateFrame(context, pos, state, type, needsFrame);
     }
@@ -53,6 +55,11 @@ public final class MekanicalFactoryValidator extends CuboidStructureValidator<Me
         }
         if (state.is(ModBlocks.MEKANICAL_FACTORY_SPEED_CORE.getBlock())) {
             speedCores++;
+            return true;
+        }
+        if (ModBlocks.MEKANICAL_FACTORY_STACK_CORE.isPresent()
+                && state.is(ModBlocks.MEKANICAL_FACTORY_STACK_CORE.get().getBlock())) {
+            stackCores++;
             return true;
         }
         if (state.is(ModBlocks.MEKANICAL_FACTORY_ENERGY_CORE.getBlock())) {
@@ -90,7 +97,7 @@ public final class MekanicalFactoryValidator extends CuboidStructureValidator<Me
     @Override
     public FormationResult postcheck(MekanicalFactoryMultiblockData data,
                                      Long2ObjectMap<ChunkAccess> chunkMap) {
-        if (!foundController) {
+        if (controllerPos == null) {
             return FormationResult.fail(Component.translatable(
                     "multiblock.mekanicalcreate.invalid.no_controller"));
         }
@@ -99,9 +106,10 @@ public final class MekanicalFactoryValidator extends CuboidStructureValidator<Me
                     "multiblock.mekanicalcreate.invalid.no_port"));
         }
         // Speed and energy cores have no artificial effect cap; the structure's
-        // interior is their natural limit. Fluid and catalyst cores remain
+        // interior is their natural limit. Stack, fluid and catalyst cores remain
         // effect-capped, but extra copies are still valid internal blocks.
-        data.setUpgradeCoreCounts(speedCores, energyCores, fluidCores, catalystCores);
+        data.setControllerPos(controllerPos);
+        data.setUpgradeCoreCounts(speedCores, energyCores, fluidCores, catalystCores, stackCores);
         return FormationResult.SUCCESS;
     }
 }
