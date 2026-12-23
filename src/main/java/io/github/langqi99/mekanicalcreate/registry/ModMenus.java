@@ -5,6 +5,7 @@ import io.github.langqi99.mekanicalcreate.content.MekanicalFactoryControllerBloc
 import io.github.langqi99.mekanicalcreate.content.MekanicalFactoryContainer;
 import io.github.langqi99.mekanicalcreate.content.MekanicalStressInterfaceMenu;
 import io.github.langqi99.mekanicalcreate.content.FactoryStressPortBlockEntity;
+import io.github.langqi99.mekanicalcreate.content.MekanicalFactoryGuiLayout;
 import io.github.langqi99.mekanicalcreate.content.SimulationChamberBlockEntity;
 import mekanism.common.inventory.container.tile.MekanismTileContainer;
 import mekanism.common.registration.impl.ContainerTypeDeferredRegister;
@@ -21,7 +22,7 @@ public final class ModMenus {
 
     public static final ContainerTypeRegistryObject<MekanismTileContainer<SimulationChamberBlockEntity>> SIMULATION_CHAMBER = MENUS
             .custom("simulation_chamber", SimulationChamberBlockEntity.class)
-            .offset(0, 36)
+            .offset(MekanicalFactoryGuiLayout.OUTPUT_LOCK_WIDTH / 2, 36)
             .build();
 
     public static final ContainerTypeRegistryObject<MekanicalFactoryContainer> FLUID_MEKANICAL_FACTORY = MENUS

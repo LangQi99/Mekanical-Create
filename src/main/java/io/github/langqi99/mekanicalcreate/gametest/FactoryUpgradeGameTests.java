@@ -2,8 +2,11 @@ package io.github.langqi99.mekanicalcreate.gametest;
 
 import com.simibubi.create.AllBlocks;
 import io.github.langqi99.mekanicalcreate.MekanicalCreate;
+import io.github.langqi99.mekanicalcreate.content.OutputLocks;
 import io.github.langqi99.mekanicalcreate.content.SimulationChamberBlockEntity;
+import io.github.langqi99.mekanicalcreate.registry.FactoryAddons;
 import io.github.langqi99.mekanicalcreate.registry.ModBlocks;
+import java.util.ArrayList;
 import java.util.List;
 import mekanism.api.Upgrade;
 import mekanism.common.registration.impl.BlockRegistryObject;
@@ -11,6 +14,8 @@ import mekanism.common.registries.MekanismItems;
 import mekanism.common.upgrade.IUpgradeData;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.InteractionHand;
@@ -32,6 +37,15 @@ public final class FactoryUpgradeGameTests {
 
     @GameTest(template = "empty", timeoutTicks = 80)
     public static void tierInstallersPreserveEveryMachineInventory(GameTestHelper helper) {
+        checkTierInstallers(helper, 2, false);
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 80)
+    public static void tierInstallersPreserveFullyChargedUpgradedBuffer(GameTestHelper helper) {
+        checkTierInstallers(helper, Upgrade.ENERGY.getMax(), true);
+    }
+
+    private static void checkTierInstallers(GameTestHelper helper, int energyCards, boolean fillBeforeEachUpgrade) {
         BlockPos pos = new BlockPos(1, 1, 1);
         helper.setBlock(pos, ModBlocks.SIMULATION_CHAMBER.get());
         helper.runAfterDelay(2, () -> {
@@ -45,24 +59,36 @@ public final class FactoryUpgradeGameTests {
             for (int output = 0; output < SimulationChamberBlockEntity.OUTPUT_COUNT; output++) {
                 slots.get(output + 18).setStack(new ItemStack(Items.STRUCTURE_VOID, output + 11));
             }
+            original.setOutputLocks(OutputLocks.NONE.with(2, Items.STRUCTURE_VOID));
             original.getEnergyContainer().setEnergy(12_345);
             original.getComponent().addUpgrades(Upgrade.SPEED, 3);
-            original.getComponent().addUpgrades(Upgrade.ENERGY, 2);
+            original.getComponent().addUpgrades(Upgrade.ENERGY, energyCards);
 
             var player = helper.makeMockPlayer(GameType.CREATIVE);
             player.setShiftKeyDown(true);
             player.setPos(helper.absolutePos(pos).getCenter());
-            List<ItemStack> installers = List.of(
+            List<ItemStack> installers = new ArrayList<>(List.of(
                     MekanismItems.BASIC_TIER_INSTALLER.asStack(),
                     MekanismItems.ADVANCED_TIER_INSTALLER.asStack(),
                     MekanismItems.ELITE_TIER_INSTALLER.asStack(),
-                    MekanismItems.ULTIMATE_TIER_INSTALLER.asStack());
-            List<BlockRegistryObject<?, ?>> expectedBlocks = List.of(
+                    MekanismItems.ULTIMATE_TIER_INSTALLER.asStack()));
+            List<BlockRegistryObject<?, ?>> expectedBlocks = new ArrayList<>(List.of(
                     ModBlocks.BASIC_MEKANICAL_FACTORY,
                     ModBlocks.ADVANCED_MEKANICAL_FACTORY,
                     ModBlocks.ELITE_MEKANICAL_FACTORY,
-                    ModBlocks.ULTIMATE_MEKANICAL_FACTORY);
+                    ModBlocks.ULTIMATE_MEKANICAL_FACTORY));
+            for (var factory : FactoryAddons.extended()) {
+                String installer = factory.block().getId().getPath().replace("_mekanical_factory", "_tier_installer");
+                installers.add(new ItemStack(BuiltInRegistries.ITEM.get(
+                        ResourceLocation.fromNamespaceAndPath("mekanism_extras", installer))));
+                expectedBlocks.add(factory.block());
+            }
             for (int tier = 0; tier < installers.size(); tier++) {
+                SimulationChamberBlockEntity current = helper.getBlockEntity(pos);
+                long capacity = current.getEnergyContainer().getMaxEnergy();
+                if (fillBeforeEachUpgrade) {
+                    current.getEnergyContainer().setEnergy(capacity);
+                }
                 ItemStack installer = installers.get(tier);
                 player.setItemInHand(InteractionHand.MAIN_HAND, installer);
                 BlockPos absolute = helper.absolutePos(pos);
@@ -75,6 +101,8 @@ public final class FactoryUpgradeGameTests {
                         "factory installer created the wrong factory tier");
 
                 SimulationChamberBlockEntity upgraded = helper.getBlockEntity(pos);
+                helper.assertValueEqual(upgraded.getParallelProcessCount(), 3 + 2 * tier, "wrong process count");
+                helper.assertValueEqual(upgraded.getOutputLocks().get(2), Items.STRUCTURE_VOID, "lost output lock");
                 List<mekanism.api.inventory.IInventorySlot> upgradedSlots = upgraded.getInventorySlots(null);
                 helper.assertTrue(upgradedSlots.get(0).getStack().is(AllBlocks.ENCASED_FAN.asItem()),
                         "factory installer lost the processing module");
@@ -90,11 +118,15 @@ public final class FactoryUpgradeGameTests {
                     helper.assertTrue(stack.is(Items.STRUCTURE_VOID) && stack.getCount() == output + 11,
                             "factory installer lost output stack " + output);
                 }
-                helper.assertValueEqual(upgraded.getEnergyContainer().getEnergy(), 12_345L,
+                if (fillBeforeEachUpgrade) {
+                    helper.assertValueEqual(upgraded.getEnergyContainer().getMaxEnergy(), 2 * capacity,
+                            "tier did not double the upgraded energy capacity");
+                }
+                helper.assertValueEqual(upgraded.getEnergyContainer().getEnergy(), fillBeforeEachUpgrade ? capacity : 12_345L,
                         "factory installer lost stored energy");
                 helper.assertValueEqual(upgraded.getComponent().getUpgrades(Upgrade.SPEED), 3,
                         "factory installer lost installed upgrades");
-                helper.assertValueEqual(upgraded.getComponent().getUpgrades(Upgrade.ENERGY), 2,
+                helper.assertValueEqual(upgraded.getComponent().getUpgrades(Upgrade.ENERGY), energyCards,
                         "factory installer lost installed energy upgrades");
             }
             helper.succeed();

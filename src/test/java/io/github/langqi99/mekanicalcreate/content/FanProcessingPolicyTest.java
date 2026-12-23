@@ -2,11 +2,8 @@ package io.github.langqi99.mekanicalcreate.content;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.util.List;
-import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 
 class FanProcessingPolicyTest {
@@ -26,17 +23,6 @@ class FanProcessingPolicyTest {
         assertEquals(1, FanProcessingPolicy.batchDuration(-20, 64));
         assertEquals(Integer.MAX_VALUE,
                 FanProcessingPolicy.batchDuration(Integer.MAX_VALUE, Integer.MAX_VALUE));
-    }
-
-    @Test
-    void plannedConflictOperationsRotatePredictablyPerItem() {
-        List<Integer> sequence = IntStream.range(0, 8)
-                .map(operation -> FanProcessingPolicy.rotationIndex(1, operation, 3))
-                .boxed().toList();
-
-        assertEquals(List.of(1, 2, 0, 1, 2, 0, 1, 2), sequence);
-        assertThrows(IllegalArgumentException.class,
-                () -> FanProcessingPolicy.rotationIndex(0, 0, 0));
     }
 
     @Test

@@ -22,6 +22,7 @@ import com.simibubi.create.content.processing.sequenced.SequencedRecipe;
 import com.simibubi.create.foundation.recipe.RecipeApplier;
 import io.github.langqi99.mekanicalcreate.MekanicalCreate;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenCustomHashMap;
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -33,7 +34,6 @@ import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.WeakHashMap;
@@ -41,8 +41,8 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.function.BiFunction;
 import java.util.function.Supplier;
+import java.util.function.ToIntFunction;
 import mekanism.api.Action;
-import mekanism.api.AutomationType;
 import mekanism.api.inventory.IInventorySlot;
 import mekanism.api.fluid.IExtendedFluidTank;
 import net.minecraft.core.NonNullList;
@@ -55,6 +55,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.ItemStackLinkedSet;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.crafting.AbstractCookingRecipe;
+import net.minecraft.world.item.crafting.BlastingRecipe;
 import net.minecraft.world.item.crafting.CraftingInput;
 import net.minecraft.world.item.crafting.CraftingRecipe;
 import net.minecraft.world.item.crafting.Ingredient;
@@ -64,6 +65,8 @@ import net.minecraft.world.item.crafting.RecipeManager;
 import net.minecraft.world.item.crafting.RecipeType;
 import net.minecraft.world.item.crafting.ShapedRecipe;
 import net.minecraft.world.item.crafting.SingleRecipeInput;
+import net.minecraft.world.item.crafting.SmeltingRecipe;
+import net.minecraft.world.item.crafting.SmokingRecipe;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.material.Fluid;
 import org.jetbrains.annotations.Nullable;
@@ -83,6 +86,7 @@ public final class SimulationRecipeResolver {
     private static final int RESOLUTION_CACHE_SIZE = 1_024;
     private static final Map<RecipeManager, Map<CandidateCacheKey, CandidateCatalog>> CANDIDATE_CACHE =
             new WeakHashMap<>();
+    private static final Map<RecipeManager, RecipeOrder> RECIPE_ORDER_CACHE = new WeakHashMap<>();
     private static final Map<RecipeManager,
             BoundedLruCache<ResolutionCacheKey, CachedResolution>> RESOLUTION_CACHE =
             new WeakHashMap<>();
@@ -94,6 +98,7 @@ public final class SimulationRecipeResolver {
 
     public static synchronized void clearCache() {
         CANDIDATE_CACHE.clear();
+        RECIPE_ORDER_CACHE.clear();
         RESOLUTION_CACHE.clear();
         CreateSifterCompat.clearCache();
         SimulationDisplayRecipeCatalog.invalidateAll();
@@ -109,6 +114,7 @@ public final class SimulationRecipeResolver {
     /** Client display reloads must not invalidate integrated-server machine plans. */
     static synchronized void invalidateRecipeData(RecipeManager manager) {
         CANDIDATE_CACHE.remove(manager);
+        RECIPE_ORDER_CACHE.remove(manager);
         RESOLUTION_CACHE.remove(manager);
         CreateSifterCompat.clearCache(manager);
         CreateFamilyRecipeDiscovery.clearCache(manager);
@@ -120,6 +126,7 @@ public final class SimulationRecipeResolver {
 
     /** Builds shared catalogs once after a datapack reload. */
     public static void prewarm(Level level) {
+        recipeOrder(level.getRecipeManager());
         List<ItemStack> commonModules = List.of(
                 AllBlocks.DEPLOYER.asStack(), AllBlocks.MECHANICAL_PRESS.asStack(),
                 AllBlocks.MECHANICAL_SAW.asStack(), AllBlocks.MILLSTONE.asStack(),
@@ -187,16 +194,31 @@ public final class SimulationRecipeResolver {
     static Optional<ExecutionPlan> resolve(Level level, ItemStack module, ItemStack condition,
                                            List<? extends IInventorySlot> inputSlots,
                                            List<? extends IExtendedFluidTank> inputFluidTanks,
-                                           boolean allowFluidProcessing,
-                                           RecipeRoundRobinState roundRobinState) {
+                                           boolean allowFluidProcessing) {
+        return resolve(level, module, condition, inputSlots, inputFluidTanks,
+                allowFluidProcessing, OutputLocks.NONE);
+    }
+
+    static Optional<ExecutionPlan> resolve(Level level, ItemStack module, ItemStack condition,
+                                           List<? extends IInventorySlot> inputSlots,
+                                           List<? extends IExtendedFluidTank> inputFluidTanks,
+                                           boolean allowFluidProcessing, OutputLocks locks) {
+        return resolve(level, module, condition, inputSlots, inputFluidTanks,
+                allowFluidProcessing, locks, RecipeTarget.ANY);
+    }
+
+    static Optional<ExecutionPlan> resolve(Level level, ItemStack module, ItemStack condition,
+                                           List<? extends IInventorySlot> inputSlots,
+                                           List<? extends IExtendedFluidTank> inputFluidTanks,
+                                           boolean allowFluidProcessing, OutputLocks locks, RecipeTarget order) {
         if (module.isEmpty() || !isSupportedModule(level, module, allowFluidProcessing)) {
             return Optional.empty();
         }
         List<ItemStack> inventory = inputSlots.stream().map(IInventorySlot::getStack).toList();
         if (module.is(AllBlocks.ENCASED_FAN.asItem())) {
             return FanProcessingPolicy.modeFor(condition)
-                    .flatMap(mode -> resolveFanBatch(level, inventory, mode,
-                            allowFluidProcessing, roundRobinState));
+                    .flatMap(mode -> locks.select(order, target -> resolveFanBatch(level, inventory, mode,
+                            allowFluidProcessing, List.of(), locks, target, null, fanSlotLimit(inputSlots))));
         }
         List<Candidate> candidates = new ArrayList<>(candidateCatalog(
                 level, module, condition, allowFluidProcessing).candidatesFor(inventory));
@@ -204,9 +226,9 @@ public final class SimulationRecipeResolver {
                 inventory);
         List<ItemStack> contextStacks = condition.isEmpty()
                 ? List.of(module) : List.of(module, condition);
-        return resolve(level, inputSlots, inputFluidTanks, inventory, candidates,
-                new ResolverContext(ItemPoolKey.create(contextStacks), allowFluidProcessing),
-                roundRobinState);
+        ItemPoolKey modules = ItemPoolKey.create(contextStacks);
+        return locks.select(order, target -> findMatch(level, inputFluidTanks, inventory, candidates,
+                new ResolverContext(modules, allowFluidProcessing, target)).map(match -> createPlan(level, match)));
     }
 
     /**
@@ -217,16 +239,33 @@ public final class SimulationRecipeResolver {
             Level level, ItemStack module, ItemStack condition,
             List<? extends IInventorySlot> inputSlots,
             List<ItemStack> outputContents,
-            boolean allowFluidProcessing,
-            RecipeRoundRobinState roundRobinState) {
+            boolean allowFluidProcessing) {
+        return resolveFanCompletion(level, module, condition, inputSlots, outputContents,
+                allowFluidProcessing, OutputLocks.NONE);
+    }
+
+    static Optional<ExecutionPlan> resolveFanCompletion(
+            Level level, ItemStack module, ItemStack condition,
+            List<? extends IInventorySlot> inputSlots,
+            List<ItemStack> outputContents,
+            boolean allowFluidProcessing, OutputLocks locks) {
+        return resolveFanCompletion(level, module, condition, inputSlots, outputContents,
+                allowFluidProcessing, locks, RecipeTarget.ANY);
+    }
+
+    static Optional<ExecutionPlan> resolveFanCompletion(
+            Level level, ItemStack module, ItemStack condition,
+            List<? extends IInventorySlot> inputSlots,
+            List<ItemStack> outputContents,
+            boolean allowFluidProcessing, OutputLocks locks, RecipeTarget order) {
         if (!module.is(AllBlocks.ENCASED_FAN.asItem())) {
             return Optional.empty();
         }
         List<ItemStack> inventory = inputSlots.stream()
                 .map(IInventorySlot::getStack).toList();
         return FanProcessingPolicy.modeFor(condition)
-                .flatMap(mode -> resolveFanBatch(level, inventory, mode,
-                        allowFluidProcessing, roundRobinState, outputContents));
+                .flatMap(mode -> locks.select(order, target -> resolveFanBatch(level, inventory, mode,
+                        allowFluidProcessing, outputContents, locks, target, null, fanSlotLimit(inputSlots))));
     }
 
     /**
@@ -238,8 +277,25 @@ public final class SimulationRecipeResolver {
                                            List<? extends IInventorySlot> catalystSlots,
                                            List<? extends IInventorySlot> inputSlots,
                                            List<? extends IExtendedFluidTank> inputFluidTanks,
-                                           boolean allowFluidProcessing,
-                                           RecipeRoundRobinState roundRobinState) {
+                                           boolean allowFluidProcessing) {
+        return resolve(level, catalystSlots, inputSlots, inputFluidTanks,
+                allowFluidProcessing, OutputLocks.NONE);
+    }
+
+    static Optional<ExecutionPlan> resolve(Level level,
+                                           List<? extends IInventorySlot> catalystSlots,
+                                           List<? extends IInventorySlot> inputSlots,
+                                           List<? extends IExtendedFluidTank> inputFluidTanks,
+                                           boolean allowFluidProcessing, OutputLocks locks) {
+        return resolve(level, catalystSlots, inputSlots, inputFluidTanks,
+                allowFluidProcessing, locks, RecipeTarget.ANY);
+    }
+
+    static Optional<ExecutionPlan> resolve(Level level,
+                                           List<? extends IInventorySlot> catalystSlots,
+                                           List<? extends IInventorySlot> inputSlots,
+                                           List<? extends IExtendedFluidTank> inputFluidTanks,
+                                           boolean allowFluidProcessing, OutputLocks locks, RecipeTarget order) {
         List<ItemStack> catalysts = distinctStacks(catalystSlots.stream()
                 .map(IInventorySlot::getStack)
                 .filter(stack -> !stack.isEmpty())
@@ -250,27 +306,17 @@ public final class SimulationRecipeResolver {
         Optional<FanProcessingPolicy.Mode> fanMode = catalysts.stream()
                 .anyMatch(stack -> stack.is(AllBlocks.ENCASED_FAN.asItem()))
                 ? FanProcessingPolicy.highestPriorityMode(conditions) : Optional.empty();
-        List<Candidate> candidates = new ArrayList<>();
         List<ItemStack> inventory = inputSlots.stream().map(IInventorySlot::getStack).toList();
-        if (fanMode.isPresent()) {
-            Optional<ExecutionPlan> fanBatch = resolveFanBatch(level, inventory,
-                    fanMode.orElseThrow(), allowFluidProcessing, roundRobinState);
-            if (fanBatch.isPresent()) {
-                return fanBatch;
-            }
-        }
+        List<Candidate> candidates = new ArrayList<>();
         for (ItemStack module : catalysts) {
             if (!isSupportedModule(level, module, allowFluidProcessing)) {
                 continue;
             }
-            if (module.is(AllBlocks.ENCASED_FAN.asItem())
-                    || CreateSifterCompat.isSifterModule(module)) {
-                if (module.is(AllBlocks.ENCASED_FAN.asItem())) {
-                    // Fan operations are represented only by the atomic batch
-                    // above. Falling through to individual candidates would
-                    // consume a single item and violate Create's stack behavior.
-                    continue;
-                }
+            if (module.is(AllBlocks.ENCASED_FAN.asItem())) {
+                // Fans must keep their bulk, all-or-nothing handling per input.
+                continue;
+            }
+            if (CreateSifterCompat.isSifterModule(module)) {
                 for (ItemStack condition : conditions) {
                     if (!isCompatibleCondition(module, condition)) {
                         continue;
@@ -285,9 +331,23 @@ public final class SimulationRecipeResolver {
             addNativeItemChargingCandidates(candidates, level, module,
                     inventory);
         }
-        return resolve(level, inputSlots, inputFluidTanks, inventory, candidates,
-                new ResolverContext(ItemPoolKey.create(catalysts), allowFluidProcessing),
-                roundRobinState);
+        ItemPoolKey modules = ItemPoolKey.create(catalysts);
+        return locks.select(order, target -> {
+            Optional<Match> other = candidates.isEmpty() ? Optional.empty()
+                    : findMatch(level, inputFluidTanks, inventory, candidates,
+                            new ResolverContext(modules, allowFluidProcessing, target));
+            // A fan batch is many repetitions of a one-ingredient recipe. Compare
+            // a single operation before rolling or reserving any part of the batch.
+            Candidate alternative = other.map(match -> match.candidate).orElse(null);
+            if (fanMode.isPresent() && (alternative == null || alternative.inputCount() <= 1)) {
+                Optional<ExecutionPlan> batch = resolveFanBatch(level, inventory, fanMode.get(),
+                        allowFluidProcessing, List.of(), locks, target, alternative, FanOutputCapacity::defaultLimit);
+                if (batch.isPresent()) {
+                    return batch;
+                }
+            }
+            return other.map(match -> createPlan(level, match));
+        });
     }
 
     /** Multiblock counterpart of {@link #resolveFanCompletion}. */
@@ -295,8 +355,25 @@ public final class SimulationRecipeResolver {
             Level level, List<? extends IInventorySlot> catalystSlots,
             List<? extends IInventorySlot> inputSlots,
             List<ItemStack> outputContents,
-            boolean allowFluidProcessing,
-            RecipeRoundRobinState roundRobinState) {
+            boolean allowFluidProcessing) {
+        return resolveFanCompletion(level, catalystSlots, inputSlots, outputContents,
+                allowFluidProcessing, OutputLocks.NONE);
+    }
+
+    static Optional<ExecutionPlan> resolveFanCompletion(
+            Level level, List<? extends IInventorySlot> catalystSlots,
+            List<? extends IInventorySlot> inputSlots,
+            List<ItemStack> outputContents,
+            boolean allowFluidProcessing, OutputLocks locks) {
+        return resolveFanCompletion(level, catalystSlots, inputSlots, outputContents,
+                allowFluidProcessing, locks, RecipeTarget.ANY);
+    }
+
+    static Optional<ExecutionPlan> resolveFanCompletion(
+            Level level, List<? extends IInventorySlot> catalystSlots,
+            List<? extends IInventorySlot> inputSlots,
+            List<ItemStack> outputContents,
+            boolean allowFluidProcessing, OutputLocks locks, RecipeTarget order) {
         List<ItemStack> catalysts = distinctStacks(catalystSlots.stream()
                 .map(IInventorySlot::getStack)
                 .filter(stack -> !stack.isEmpty())
@@ -311,85 +388,76 @@ public final class SimulationRecipeResolver {
         List<ItemStack> inventory = inputSlots.stream()
                 .map(IInventorySlot::getStack).toList();
         return FanProcessingPolicy.highestPriorityMode(conditions)
-                .flatMap(mode -> resolveFanBatch(level, inventory, mode,
-                        allowFluidProcessing, roundRobinState, outputContents));
+                .flatMap(mode -> locks.select(order, target -> resolveFanBatch(level, inventory, mode,
+                        allowFluidProcessing, outputContents, locks, target, null, FanOutputCapacity::defaultLimit)));
     }
 
-    private static Optional<ExecutionPlan> resolve(Level level,
-                                                   List<? extends IInventorySlot> inputSlots,
-                                                   List<? extends IExtendedFluidTank> inputFluidTanks,
-                                                   List<ItemStack> inventory,
-                                                   List<Candidate> candidates,
-                                                   ResolverContext context,
-                                                   RecipeRoundRobinState roundRobinState) {
+    private static Optional<Match> findMatch(Level level,
+                                              List<? extends IExtendedFluidTank> inputFluidTanks,
+                                              List<ItemStack> inventory, List<Candidate> candidates,
+                                              ResolverContext context) {
         List<FluidStack> fluids = inputFluidTanks.stream().map(tank -> tank.getFluid().copy()).toList();
-        int totalItems = inventory.stream().mapToInt(ItemStack::getCount).sum();
-        int totalFluid = fluids.stream().mapToInt(FluidStack::getAmount).sum();
+        RecipeManager manager = level.getRecipeManager();
         ResolutionCacheKey cacheKey = new ResolutionCacheKey(context,
                 ItemPoolKey.create(inventory), FluidPoolKey.create(fluids));
-        CachedResolution cached = getCachedResolution(level.getRecipeManager(), cacheKey);
+        CachedResolution cached = getCachedResolution(manager, cacheKey);
         if (cached != null) {
             DIAGNOSTICS.resolutionCacheHits.increment();
-            if (cached.candidates.isEmpty()) {
+            if (cached.candidate == null) {
                 return Optional.empty();
             }
-            List<CandidateMatch> cachedMatches = cached.candidates.stream()
-                    .map(candidate -> match(candidate, inventory, fluids,
-                            totalItems, totalFluid).orElse(null))
-                    .filter(Objects::nonNull)
-                    .toList();
-            if (cachedMatches.size() == cached.candidates.size()) {
-                return Optional.of(createPlan(level,
-                        selectMatch(cachedMatches, roundRobinState)));
+            Match match = matchOnce(cached.candidate, inventory, fluids);
+            if (match != null) {
+                return Optional.of(match);
             }
             // A defensive fallback for unusual mutable item capabilities. The
             // exact signature should normally make this path unreachable.
-            removeCachedResolution(level.getRecipeManager(), cacheKey);
+            removeCachedResolution(manager, cacheKey);
         }
         DIAGNOSTICS.resolutionCacheMisses.increment();
         DIAGNOSTICS.fullSearches.increment();
         long searchStarted = System.nanoTime();
-        List<CandidateMatch> matches = new ArrayList<>();
+        Match selected = bestMatchingRecipe(manager, inventory, fluids, candidates, context.target);
+        putCachedResolution(manager, cacheKey,
+                selected == null ? CachedResolution.NO_MATCH : new CachedResolution(selected.candidate));
+        DIAGNOSTICS.recordSearchTime(System.nanoTime() - searchStarted);
+        if (selected == null) {
+            DIAGNOSTICS.noMatches.increment();
+            return Optional.empty();
+        }
+        return Optional.of(selected);
+    }
+
+    @Nullable
+    private static Match bestMatchingRecipe(RecipeManager manager, List<ItemStack> inventory,
+                                             List<FluidStack> fluids, List<Candidate> candidates, RecipeTarget target) {
+        if (candidates.isEmpty()) {
+            return null;
+        }
+        int totalItems = inventory.stream().mapToInt(ItemStack::getCount).sum();
+        int totalFluid = fluids.stream().mapToInt(FluidStack::getAmount).sum();
+        RecipeOrder order = recipeOrder(manager);
+        Match best = null;
         for (Candidate candidate : candidates) {
             DIAGNOSTICS.candidatesConsidered.increment();
+            if (!candidate.produces(target) || best != null && !order.prefers(candidate, best.candidate)) {
+                continue;
+            }
             if (!canPossiblyMatch(candidate, inventory, fluids, totalItems, totalFluid)) {
                 DIAGNOSTICS.quickRejects.increment();
                 continue;
             }
             DIAGNOSTICS.exactChecks.increment();
-            CandidateMatch match = match(candidate, inventory, fluids, totalItems, totalFluid)
-                    .orElse(null);
-            if (match == null) {
-                continue;
+            Match match = matchOnce(candidate, inventory, fluids);
+            if (match != null) {
+                best = match;
             }
-            matches.add(match);
         }
-        if (matches.isEmpty()) {
-            putCachedResolution(level.getRecipeManager(), cacheKey,
-                    CachedResolution.NO_MATCH);
-            DIAGNOSTICS.noMatches.increment();
-            DIAGNOSTICS.recordSearchTime(System.nanoTime() - searchStarted);
-            return Optional.empty();
-        }
-        HighestPriorityRoundRobin.Selection<CandidateMatch> selected =
-                selectMatch(matches, roundRobinState);
-        List<Candidate> topCandidates = matches.stream()
-                .filter(match -> CandidateMatch.PREFERENCE_ORDER.compare(
-                        match, selected.value()) == 0)
-                .map(CandidateMatch::candidate)
-                .sorted(Comparator.comparing(candidate -> candidate.id.toString()))
-                .toList();
-        putCachedResolution(level.getRecipeManager(), cacheKey,
-                new CachedResolution(topCandidates));
-        DIAGNOSTICS.recordSearchTime(System.nanoTime() - searchStarted);
-        return Optional.of(createPlan(level, selected));
+        return best;
     }
 
-    private static HighestPriorityRoundRobin.Selection<CandidateMatch> selectMatch(
-            List<CandidateMatch> matches, RecipeRoundRobinState roundRobinState) {
-        return HighestPriorityRoundRobin.select(matches,
-                CandidateMatch.PREFERENCE_ORDER,
-                match -> match.candidate.id.toString(), roundRobinState);
+    private static synchronized RecipeOrder recipeOrder(RecipeManager manager) {
+        return RECIPE_ORDER_CACHE.computeIfAbsent(manager, RecipeOrder::from);
     }
 
     @Nullable
@@ -415,15 +483,17 @@ public final class SimulationRecipeResolver {
         }
     }
 
-    private static ExecutionPlan createPlan(
-            Level level, HighestPriorityRoundRobin.Selection<CandidateMatch> selection) {
-        CandidateMatch selected = selection.value();
-        List<ItemStack> results = selected.candidate.resultFactory.apply(level, selected.match);
-        return new ExecutionPlan(selected.candidate.id, selected.candidate.duration,
-                selected.candidate.energyPerTick,
-                selected.match.stackUses, selected.match.catalystUses,
-                selected.match.fluidUses, results, selected.candidate.fluidOutputs,
-                selected.candidate, selection.group());
+    private static ExecutionPlan createPlan(Level level, Match match) {
+        Candidate candidate = match.candidate;
+        List<ItemStack> results = candidate.resultFactory.apply(level, match);
+        return new ExecutionPlan(candidate.id, candidate.duration, candidate.energyPerTick,
+                match.stackUses, match.catalystUses, match.fluidUses, results, candidate.fluidOutputs,
+                candidate);
+    }
+
+    // Single-block factory inputs and outputs use the same item-specific limits.
+    private static ToIntFunction<ItemStack> fanSlotLimit(List<? extends IInventorySlot> inputs) {
+        return inputs.isEmpty() ? FanOutputCapacity::defaultLimit : inputs.getFirst()::getLimit;
     }
 
     /**
@@ -434,92 +504,39 @@ public final class SimulationRecipeResolver {
      */
     private static Optional<ExecutionPlan> resolveFanBatch(
             Level level, List<ItemStack> inventory, FanProcessingPolicy.Mode mode,
-            boolean allowFluidProcessing, RecipeRoundRobinState roundRobinState) {
-        return resolveFanBatch(level, inventory, mode, allowFluidProcessing,
-                roundRobinState, List.of());
-    }
-
-    private static Optional<ExecutionPlan> resolveFanBatch(
-            Level level, List<ItemStack> inventory, FanProcessingPolicy.Mode mode,
-            boolean allowFluidProcessing, RecipeRoundRobinState roundRobinState,
-            List<ItemStack> outputContents) {
-        List<Candidate> candidates = candidateCatalog(level, AllBlocks.ENCASED_FAN.asStack(),
-                mode.conditionStack(), allowFluidProcessing).candidatesFor(inventory).stream()
-                .filter(Candidate::isFanProcessing)
-                .toList();
-        if (candidates.isEmpty()) {
-            return Optional.empty();
-        }
+            boolean allowFluidProcessing, List<ItemStack> outputContents,
+            OutputLocks locks, RecipeTarget target, @Nullable Candidate alternative,
+            ToIntFunction<ItemStack> slotLimit) {
+        CandidateIndex index = candidateCatalog(level, AllBlocks.ENCASED_FAN.asStack(),
+                mode.conditionStack(), allowFluidProcessing).index.get();
 
         List<StackUse> stackUses = new ArrayList<>();
         List<ItemStack> itemResults = new ArrayList<>();
-        List<String> rotationGroups = new ArrayList<>();
-        Map<String, Integer> plannedAdvances = new HashMap<>();
         Candidate representative = null;
         int duration = 1;
         long energyPerTick = 1;
         FanOutputCapacity outputCapacity = new FanOutputCapacity(
-                FanProcessingPolicy.OUTPUT_SLOT_COUNT, outputContents);
+                FanProcessingPolicy.OUTPUT_SLOT_COUNT, outputContents, locks, slotLimit);
 
         for (int slot = 0; slot < inventory.size(); slot++) {
             ItemStack input = inventory.get(slot);
             if (input.isEmpty()) {
                 continue;
             }
-            List<CandidateMatch> matches = new ArrayList<>();
-            for (Candidate candidate : candidates) {
-                if (candidate.requirements.size() != 1
-                        || !candidate.requirements.getFirst().consumed
-                        || candidate.requirements.getFirst().count != 1
-                        || !candidate.requirements.getFirst().test(input)) {
-                    continue;
-                }
-                Match unit = fanUnitMatch(candidate, slot, input);
-                matches.add(new CandidateMatch(candidate, unit, input.getCount()));
-            }
-            if (matches.isEmpty()) {
+            Candidate selected = index.firstFanMatch(input, level, target);
+            if (selected == null || isSuppressedBulkBlastingRecipe(level, mode, input, selected)
+                    || alternative != null && !recipeOrder(level.getRecipeManager()).prefers(selected, alternative)) {
                 continue;
             }
-
-            // Create suppresses bulk blasting when the equivalent smoking
-            // recipe produces the same result (most notably food). Filter
-            // every candidate before choosing a round-robin winner: checking
-            // only the current winner can permanently strand the cursor on a
-            // suppressed recipe, while leaving it in the tied set can execute
-            // it on a later item in this same batch.
-            matches.removeIf(match -> isSuppressedBulkBlastingRecipe(
-                    level, mode, input, match.candidate));
-            if (matches.isEmpty()) {
-                continue;
-            }
-            HighestPriorityRoundRobin.Selection<CandidateMatch> selection =
-                    selectMatch(matches, roundRobinState);
-            List<CandidateMatch> tied = matches.stream()
-                    .filter(match -> CandidateMatch.PREFERENCE_ORDER.compare(
-                            match, selection.value()) == 0)
-                    .sorted(Comparator.comparing(match -> match.candidate.id.toString()))
-                    .toList();
-            String rotationGroup = selection.group();
-            int alreadyPlanned = rotationGroup == null ? 0
-                    : plannedAdvances.getOrDefault(rotationGroup, 0);
+            ItemStack unit = input.copyWithCount(1);
+            List<ItemStack> possibleResults = possibleItemResults(selected);
+            Supplier<List<ItemStack>> rollResults = () -> rollFanResults(level,
+                    (FanRecipeResult) selected.resultFactory, unit);
             int acceptedFromSlot = 0;
 
             while (acceptedFromSlot < input.getCount()) {
-                Candidate selectedCandidate;
-                if (rotationGroup == null) {
-                    selectedCandidate = selection.value().candidate;
-                } else {
-                    int index = FanProcessingPolicy.rotationIndex(
-                            roundRobinState.cursor(rotationGroup),
-                            alreadyPlanned + acceptedFromSlot,
-                            tied.size());
-                    selectedCandidate = tied.get(index).candidate;
-                }
-                Match unit = fanUnitMatch(selectedCandidate, slot, input);
                 StackedOutputCapacity.Admission<List<ItemStack>> admission =
-                        outputCapacity.admit(fanPossibleResults(selectedCandidate),
-                                () -> rollFanResults(level, selectedCandidate, unit),
-                                representative != null);
+                        outputCapacity.admit(possibleResults, rollResults, representative != null);
                 if (admission.status()
                         == StackedOutputCapacity.AdmissionStatus.STOPPED) {
                     break;
@@ -530,30 +547,24 @@ public final class SimulationRecipeResolver {
                     // Preserve this exact roll as the locked completion plan.
                     // Continuing with later inputs would discard and reroll it
                     // next cycle, biasing probability outputs.
-                    return Optional.of(new FanBlockedOperation(slot,
-                            input.copyWithCount(1), selectedCandidate,
-                            operationResults, rotationGroup).toPlan());
+                    return Optional.of(new ExecutionPlan(selected.id,
+                            FanProcessingPolicy.batchDuration(1), selected.energyPerTick,
+                            List.of(new StackUse(slot, 1, unit)), List.of(), List.of(),
+                            operationResults, List.of(), selected));
                 }
                 acceptedFromSlot++;
                 for (ItemStack result : operationResults) {
                     addStacked(itemResults, result.copy());
                 }
-                if (rotationGroup != null) {
-                    rotationGroups.add(rotationGroup);
-                }
                 if (representative == null) {
-                    representative = selectedCandidate;
+                    representative = selected;
                 }
-                energyPerTick = Math.max(energyPerTick, selectedCandidate.energyPerTick);
+                energyPerTick = Math.max(energyPerTick, selected.energyPerTick);
             }
             if (acceptedFromSlot > 0) {
-                stackUses.add(new StackUse(slot, acceptedFromSlot,
-                        input.copyWithCount(1)));
+                stackUses.add(new StackUse(slot, acceptedFromSlot, unit));
                 duration = Math.max(duration,
                         FanProcessingPolicy.batchDuration(acceptedFromSlot));
-                if (rotationGroup != null) {
-                    plannedAdvances.merge(rotationGroup, acceptedFromSlot, Integer::sum);
-                }
             }
         }
 
@@ -561,51 +572,25 @@ public final class SimulationRecipeResolver {
             return Optional.empty();
         }
         return Optional.of(new ExecutionPlan(representative.id, duration, energyPerTick,
-                stackUses, List.of(), List.of(), itemResults, List.of(), representative,
-                rotationGroups));
+                stackUses, List.of(), List.of(), itemResults, List.of(), representative));
     }
 
-    private static List<ItemStack> fanPossibleResults(Candidate candidate) {
+    private static List<ItemStack> possibleItemResults(Candidate candidate) {
         return candidate.displayOutputs.stream()
                 .filter(output -> output.chance > 0)
                 .map(output -> output.stack.copy())
                 .toList();
     }
 
-    private static List<ItemStack> rollFanResults(Level level, Candidate candidate,
-                                                   Match unit) {
+    private static List<ItemStack> rollFanResults(Level level, FanRecipeResult recipe,
+                                                   ItemStack unit) {
         List<ItemStack> results = new ArrayList<>();
-        for (ItemStack result : candidate.resultFactory.apply(level, unit)) {
+        for (ItemStack result : recipe.apply(level, unit)) {
             if (!result.isEmpty()) {
                 addStacked(results, result.copy());
             }
         }
         return results;
-    }
-
-    private record FanBlockedOperation(int slot, ItemStack expected,
-                                       Candidate candidate,
-                                       List<ItemStack> itemResults,
-                                       @Nullable String rotationGroup) {
-        private FanBlockedOperation {
-            expected = expected.copyWithCount(1);
-            itemResults = itemResults.stream().map(ItemStack::copy).toList();
-        }
-
-        private ExecutionPlan toPlan() {
-            return new ExecutionPlan(candidate.id,
-                    FanProcessingPolicy.batchDuration(1), candidate.energyPerTick,
-                    List.of(new StackUse(slot, 1, expected)), List.of(), List.of(),
-                    itemResults, List.of(), candidate,
-                    rotationGroup == null ? List.of() : List.of(rotationGroup));
-        }
-    }
-
-    private static Match fanUnitMatch(Candidate candidate, int slot, ItemStack input) {
-        Match match = new Match(List.of(new StackUse(slot, 1, input.copyWithCount(1))),
-                List.of(), List.of(input.copyWithCount(1)));
-        match.candidate = candidate;
-        return match;
     }
 
     /**
@@ -804,7 +789,7 @@ public final class SimulationRecipeResolver {
                 + moduleId.getPath().replace('/', '_');
         Requirement requirement = new Requirement(Ingredient.of(input.getItem()),
                 1, true, 0, input.copyWithCount(1));
-        return new Candidate(derivedId(itemId, suffix),
+        return new Candidate(derivedId(itemId, suffix), null,
                 "native_item_charging", List.of(requirement), List.of(),
                 List.of(new DisplayOutput(charge.output(), 1)), List.of(),
                 0, 1, 1, 60, charge.duration(),
@@ -1201,7 +1186,7 @@ public final class SimulationRecipeResolver {
                     || !mesh.is(recipe.mesh().getItem())) {
                 continue;
             }
-            target.add(new Candidate(derivedId(recipe.id(), "sifting"), "sifting",
+            target.add(new Candidate(recipe.id(), "sifting",
                     List.of(new Requirement(recipe.input(), 1, true, 0)),
                     displayOutputs(recipe.outputs(), false), 0, 1,
                     1, 20, recipe.duration(),
@@ -1278,7 +1263,7 @@ public final class SimulationRecipeResolver {
                         ? itemOutputs.stream().map(stack -> new DisplayOutput(stack, 1)).toList()
                         : displayOutputs(processing.getRollableResults(), false);
                 target.add(new Candidate(
-                        derivedId(holder.id(), process), process, requirements,
+                        holder.id(), process, requirements,
                         fluidRequirements, displayOutputs, fluidOutputs,
                         0, 1, requirements.size(), 50, duration,
                         (recipeLevel, match) -> appendRemainders(
@@ -1315,11 +1300,13 @@ public final class SimulationRecipeResolver {
             }
             int duration = recipe.getProcessingDuration() > 0
                     ? Math.max(20, recipe.getProcessingDuration()) : DEFAULT_DURATION;
-            target.add(new Candidate(derivedId(holder.id(), suffix), suffix, requirements,
+            target.add(new Candidate(holder.id(), suffix, requirements,
                     fluidRequirements, displayOutputs(recipe.getRollableResults(), false),
                     recipe.getFluidResults().stream().map(FluidStack::copy).toList(), 0, 1,
                     1, priority, duration,
-                    (level, match) -> appendRemainders(recipe.rollResults(level.random), match)));
+                    // Emptying already returns the container as a recipe result.
+                    (level, match) -> recipe instanceof EmptyingRecipe ? recipe.rollResults(level.random)
+                            : appendRemainders(recipe.rollResults(level.random), match)));
         }
     }
 
@@ -1389,7 +1376,7 @@ public final class SimulationRecipeResolver {
                             fluid.ingredient(), Math.multiplyExact(fluid.amount(), loops))));
                 }
             }
-            target.add(new Candidate(derivedId(holder.id(), "sequenced_assembly"), "sequenced_assembly",
+            target.add(new Candidate(holder.id(), "sequenced_assembly",
                     requirements, fluidRequirements, displayOutputs(recipe.resultPool, true), List.of(),
                     recipe.getSequence().size(), loops,
                     recipe.getSequence().size() * loops, 100, DEFAULT_DURATION,
@@ -1462,46 +1449,47 @@ public final class SimulationRecipeResolver {
                 case SPLASHING -> {
                     RecipeType<SplashingRecipe> type = AllRecipeTypes.SPLASHING.getType();
                     addFanProcessing(target, manager.getAllRecipesFor(type), mode,
-                            "fan_washing", 20);
+                            "fan_washing");
                 }
                 case HAUNTING -> {
                     RecipeType<HauntingRecipe> type = AllRecipeTypes.HAUNTING.getType();
                     addFanProcessing(target, manager.getAllRecipesFor(type), mode,
-                            "fan_haunting", 20);
+                            "fan_haunting");
                 }
                 case SMOKING -> addFanCooking(target,
                         manager.getAllRecipesFor(RecipeType.SMOKING), mode,
-                        "fan_smoking", 20);
+                        "fan_smoking");
                 case BLASTING -> {
+                    // Create uses the first smelting recipe, then falls back to blasting.
                     addFanCooking(target, manager.getAllRecipesFor(RecipeType.SMELTING), mode,
-                            "fan_blasting", 30);
+                            "fan_blasting");
                     addFanCooking(target, manager.getAllRecipesFor(RecipeType.BLASTING), mode,
-                            "fan_blasting", 20);
+                            "fan_blasting");
                 }
             }
         });
     }
 
-    private static <R extends ProcessingRecipe<?, ?>> void addFanProcessing(
+    private static <R extends ProcessingRecipe<SingleRecipeInput, ?>> void addFanProcessing(
             List<Candidate> target, List<RecipeHolder<R>> recipes,
-            FanProcessingPolicy.Mode mode, String suffix, int priority) {
+            FanProcessingPolicy.Mode mode, String suffix) {
         for (RecipeHolder<R> holder : recipes) {
             if (!mode.allows(holder.value().getType())
                     || !AllRecipeTypes.CAN_BE_AUTOMATED.test(holder)
                     || holder.value().getIngredients().isEmpty()) {
                 continue;
             }
-            target.add(new Candidate(derivedId(holder.id(), suffix), suffix,
+            target.add(new Candidate(holder.id(), suffix,
                     List.of(new Requirement(holder.value().getIngredients().getFirst(), 1, true, 0)),
                     displayOutputs(holder.value().getRollableResults(), false), 0, 1,
-                    1, priority, FanProcessingPolicy.batchDuration(1),
-                    (level, match) -> fanResults(holder.value(), level, match)));
+                    1, -target.size(), FanProcessingPolicy.batchDuration(1),
+                    new FanRecipeResult(holder.value())));
         }
     }
 
     private static <R extends AbstractCookingRecipe> void addFanCooking(
             List<Candidate> target, List<RecipeHolder<R>> recipes,
-            FanProcessingPolicy.Mode mode, String suffix, int priority) {
+            FanProcessingPolicy.Mode mode, String suffix) {
         for (RecipeHolder<R> holder : recipes) {
             if (!mode.allows(holder.value().getType())
                     || !AllRecipeTypes.CAN_BE_AUTOMATED.test(holder)
@@ -1509,17 +1497,12 @@ public final class SimulationRecipeResolver {
                 continue;
             }
             ItemStack output = holder.value().getResultItem(net.minecraft.core.RegistryAccess.EMPTY);
-            target.add(new Candidate(derivedId(holder.id(), suffix), suffix,
+            target.add(new Candidate(holder.id(), suffix,
                     List.of(new Requirement(holder.value().getIngredients().getFirst(), 1, true, 0)),
                     output.isEmpty() ? List.of() : List.of(new DisplayOutput(output, 1)), 0, 1,
-                    1, priority, FanProcessingPolicy.batchDuration(1),
-                    (level, match) -> fanResults(holder.value(), level, match)));
+                    1, -target.size(), FanProcessingPolicy.batchDuration(1),
+                    new FanRecipeResult(holder.value())));
         }
-    }
-
-    private static List<ItemStack> fanResults(Recipe<?> recipe, Level level, Match match) {
-        ItemStack input = match.firstAssignedStack();
-        return RecipeApplier.applyRecipeOn(level, input.copy(), recipe, false);
     }
 
     private static <R extends CraftingRecipe> void addCrafting(
@@ -1541,7 +1524,7 @@ public final class SimulationRecipeResolver {
                 continue;
             }
             ItemStack output = recipe.getResultItem(level.registryAccess());
-            target.add(new Candidate(derivedId(holder.id(), suffix), suffix, requirements,
+            target.add(new Candidate(holder.id(), suffix, requirements,
                     output.isEmpty() ? List.of() : List.of(new DisplayOutput(output, 1)), 0, 1,
                     requirements.size(), priority, DEFAULT_DURATION,
                     (recipeLevel, match) -> craft(recipe, ingredients.size(), recipeLevel, match)));
@@ -1599,53 +1582,30 @@ public final class SimulationRecipeResolver {
         return results;
     }
 
-    private static Optional<CandidateMatch> match(Candidate candidate, List<ItemStack> inventory,
-                                                   List<FluidStack> fluids,
-                                                   int totalItems, int totalFluid) {
-        Match oneRun = allocate(candidate, inventory, 1);
-        List<FluidUse> oneRunFluids = allocateFluids(candidate, fluids, 1);
-        if (oneRun == null || oneRunFluids == null) {
-            return Optional.empty();
+    @Nullable
+    private static Match matchOnce(Candidate candidate, List<ItemStack> inventory,
+                                   List<FluidStack> fluids) {
+        Match match = allocate(candidate, inventory);
+        if (match == null) {
+            return null;
         }
-        oneRun.fluidUses = oneRunFluids;
-        int maximumRuns = 1;
-        int consumedPerRun = candidate.consumedPerRun();
-        int fluidPerRun = candidate.fluidConsumedPerRun();
-        if (consumedPerRun > 0 || fluidPerRun > 0) {
-            int upper = Integer.MAX_VALUE;
-            if (consumedPerRun > 0) {
-                upper = Math.min(upper, totalItems / consumedPerRun);
-            }
-            if (fluidPerRun > 0) {
-                upper = Math.min(upper, totalFluid / fluidPerRun);
-            }
-            upper = Math.max(1, upper);
-            int low = 1;
-            int high = upper;
-            while (low <= high) {
-                int middle = (low + high) >>> 1;
-                if (allocate(candidate, inventory, middle) != null
-                        && allocateFluids(candidate, fluids, middle) != null) {
-                    maximumRuns = middle;
-                    low = middle + 1;
-                } else {
-                    high = middle - 1;
-                }
-            }
+        List<FluidUse> fluidUses = allocateFluids(candidate, fluids);
+        if (fluidUses == null) {
+            return null;
         }
-        oneRun.candidate = candidate;
-        return Optional.of(new CandidateMatch(candidate, oneRun, maximumRuns));
+        match.fluidUses = fluidUses;
+        match.candidate = candidate;
+        return match;
     }
 
     @Nullable
-    private static List<FluidUse> allocateFluids(Candidate candidate, List<FluidStack> fluids,
-                                                  int multiplier) {
+    private static List<FluidUse> allocateFluids(Candidate candidate, List<FluidStack> fluids) {
         if (candidate.fluidRequirements.isEmpty()) {
             return List.of();
         }
         if (candidate.metadata.get().directFluidAllocation) {
             DIAGNOSTICS.directFluidAllocations.increment();
-            return allocateDisjointFluids(candidate, fluids, multiplier);
+            return allocateDisjointFluids(candidate, fluids);
         }
         DIAGNOSTICS.fluidFlowAllocations.increment();
         int tankCount = fluids.size();
@@ -1665,7 +1625,7 @@ public final class SimulationRecipeResolver {
         FlowEdge[][] assignmentEdges = new FlowEdge[tankCount][requirementCount];
         for (int requirement = 0; requirement < requirementCount; requirement++) {
             SizedFluidIngredient ingredient = candidate.fluidRequirements.get(requirement).ingredient;
-            int amount = Math.multiplyExact(ingredient.amount(), multiplier);
+            int amount = ingredient.amount();
             demand += amount;
             flow.addEdge(firstRequirement + requirement, sink, amount);
             for (int tank = 0; tank < tankCount; tank++) {
@@ -1698,14 +1658,11 @@ public final class SimulationRecipeResolver {
     }
 
     @Nullable
-    private static List<FluidUse> allocateDisjointFluids(Candidate candidate,
-                                                         List<FluidStack> fluids,
-                                                         int multiplier) {
+    private static List<FluidUse> allocateDisjointFluids(Candidate candidate, List<FluidStack> fluids) {
         DisjointRequirementAllocator.Allocation allocation =
                 DisjointRequirementAllocator.allocate(fluids, FluidStack::getAmount,
                         candidate.fluidRequirements.size(),
-                        requirement -> Math.multiplyExact(candidate.fluidRequirements.get(
-                                requirement).ingredient.amount(), multiplier),
+                        requirement -> candidate.fluidRequirements.get(requirement).ingredient.amount(),
                         (stack, requirement) -> !stack.isEmpty()
                                 && candidate.fluidRequirements.get(requirement)
                                 .ingredient.ingredient().test(stack));
@@ -1724,7 +1681,7 @@ public final class SimulationRecipeResolver {
     }
 
     @Nullable
-    private static Match allocate(Candidate candidate, List<ItemStack> inventory, int multiplier) {
+    private static Match allocate(Candidate candidate, List<ItemStack> inventory) {
         List<CatalystUse> catalystUses = new ArrayList<>();
         for (int requirementIndex = 0; requirementIndex < candidate.requirements.size(); requirementIndex++) {
             Requirement requirement = candidate.requirements.get(requirementIndex);
@@ -1740,7 +1697,7 @@ public final class SimulationRecipeResolver {
         int[] consumedRequirementIndexes = metadata.consumedRequirements;
         if (metadata.directItemAllocation) {
             DIAGNOSTICS.directItemAllocations.increment();
-            return allocateDisjoint(candidate, inventory, multiplier,
+            return allocateDisjoint(candidate, inventory,
                     consumedRequirementIndexes, catalystUses);
         }
         DIAGNOSTICS.itemFlowAllocations.increment();
@@ -1764,7 +1721,7 @@ public final class SimulationRecipeResolver {
         for (int compactRequirement = 0; compactRequirement < requirementCount; compactRequirement++) {
             Requirement requirement = candidate.requirements.get(
                     consumedRequirementIndexes[compactRequirement]);
-            int demand = requirement.count * multiplier;
+            int demand = requirement.count;
             totalDemand += demand;
             flow.addEdge(firstRequirement + compactRequirement, sink, demand);
             for (int slot = 0; slot < slotCount; slot++) {
@@ -1813,14 +1770,12 @@ public final class SimulationRecipeResolver {
 
     @Nullable
     private static Match allocateDisjoint(Candidate candidate, List<ItemStack> inventory,
-                                          int multiplier,
                                           int[] consumedRequirementIndexes,
                                           List<CatalystUse> catalystUses) {
         DisjointRequirementAllocator.Allocation allocation =
                 DisjointRequirementAllocator.allocate(inventory, ItemStack::getCount,
                         consumedRequirementIndexes.length,
-                        compact -> Math.multiplyExact(candidate.requirements.get(
-                                consumedRequirementIndexes[compact]).count, multiplier),
+                        compact -> candidate.requirements.get(consumedRequirementIndexes[compact]).count,
                         (stack, compact) -> !stack.isEmpty()
                                 && candidate.requirements.get(
                                 consumedRequirementIndexes[compact]).test(stack));
@@ -1932,35 +1887,23 @@ public final class SimulationRecipeResolver {
         private final List<FluidUse> fluidUses;
         private final List<ItemStack> itemResults;
         private final List<FluidStack> fluidResults;
+        private final int operations;
         private final Candidate candidate;
-        private final List<String> rotationGroups;
-        private final boolean repeatable;
 
         private ExecutionPlan(ResourceLocation id, int duration, long energyPerTick,
                               List<StackUse> stackUses,
                               List<CatalystUse> catalystUses, List<FluidUse> fluidUses,
                               List<ItemStack> itemResults, List<FluidStack> fluidResults,
-                              Candidate candidate, @Nullable String rotationGroup) {
-            this(id, duration, energyPerTick, stackUses, catalystUses, fluidUses,
-                    itemResults, fluidResults, candidate,
-                    rotationGroup == null ? List.of() : List.of(rotationGroup), true);
+                              Candidate candidate) {
+            this(id, duration, energyPerTick, stackUses, catalystUses, fluidUses, itemResults, fluidResults, candidate, 1);
         }
 
         private ExecutionPlan(ResourceLocation id, int duration, long energyPerTick,
                               List<StackUse> stackUses,
                               List<CatalystUse> catalystUses, List<FluidUse> fluidUses,
                               List<ItemStack> itemResults, List<FluidStack> fluidResults,
-                              Candidate candidate, List<String> rotationGroups) {
-            this(id, duration, energyPerTick, stackUses, catalystUses, fluidUses,
-                    itemResults, fluidResults, candidate, rotationGroups, false);
-        }
-
-        private ExecutionPlan(ResourceLocation id, int duration, long energyPerTick,
-                              List<StackUse> stackUses,
-                              List<CatalystUse> catalystUses, List<FluidUse> fluidUses,
-                              List<ItemStack> itemResults, List<FluidStack> fluidResults,
-                              Candidate candidate, List<String> rotationGroups,
-                              boolean repeatable) {
+                              Candidate candidate, int operations) {
+            this.operations = operations;
             this.id = id;
             this.duration = duration;
             this.energyPerTick = energyPerTick;
@@ -1972,8 +1915,6 @@ public final class SimulationRecipeResolver {
             this.fluidResults = fluidResults.stream().filter(stack -> !stack.isEmpty())
                     .map(FluidStack::copy).toList();
             this.candidate = candidate;
-            this.rotationGroups = List.copyOf(rotationGroups);
-            this.repeatable = repeatable;
         }
 
         ResourceLocation id() {
@@ -1996,10 +1937,113 @@ public final class SimulationRecipeResolver {
             return fluidResults;
         }
 
+        int operations() {
+            return operations;
+        }
+
+        // The first roll and its space are already reserved. Match the same
+        // recipe against the remaining inventory, including its remainders.
+        // Keep each roll independent, but pay for and finish the batch together.
+        ExecutionPlan stack(Level level, List<? extends IInventorySlot> remaining,
+                            List<? extends IExtendedFluidTank> remainingTanks, int limit,
+                            FactoryOutputReservation outputs) {
+            if (limit <= 1 || (stackUses.isEmpty() && fluidUses.isEmpty()) || isFanProcessing()) {
+                return this;
+            }
+            int[] used = new int[remaining.size()];
+            ItemStack[] expected = new ItemStack[remaining.size()];
+            for (StackUse use : stackUses) {
+                used[use.slot] = use.count;
+                expected[use.slot] = use.expected;
+            }
+            int[] drained = new int[remainingTanks.size()];
+            FluidStack[] expectedFluids = new FluidStack[remainingTanks.size()];
+            for (FluidUse use : fluidUses) {
+                drained[use.tank] = use.amount;
+                expectedFluids[use.tank] = use.expected;
+            }
+            List<ItemStack> results = new ArrayList<>();
+            itemResults.forEach(stack -> results.add(stack.copy()));
+            List<CatalystUse> catalysts = new ArrayList<>(catalystUses);
+            List<ItemStack> possible = candidate.displayOutputs.stream().anyMatch(output -> output.chance < 1)
+                    ? possibleItemResults(candidate) : List.of();
+            int count = 1;
+            while (count < limit) {
+                Match match = matchOnce(candidate, remaining.stream().map(IInventorySlot::getStack).toList(),
+                        remainingTanks.stream().map(IExtendedFluidTank::getFluid).toList());
+                if (match == null || (match.stackUses.isEmpty() && match.fluidUses.isEmpty())) {
+                    break;
+                }
+                // Reuse this assignment until a stack runs out. A new match can
+                // then continue across slots or equivalent ingredient variants.
+                int copies = limit - count;
+                for (StackUse use : match.stackUses) {
+                    copies = Math.min(copies, remaining.get(use.slot).getCount() / use.count);
+                }
+                for (FluidUse use : match.fluidUses) {
+                    copies = Math.min(copies, remainingTanks.get(use.tank).getFluidAmount() / use.amount);
+                }
+                int accepted = 0;
+                while (accepted < copies && (possible.isEmpty() || outputs.canFit(possible, fluidResults))) {
+                    List<ItemStack> rolled = candidate.resultFactory.apply(level, match);
+                    if (!outputs.reserve(rolled, fluidResults)) {
+                        break;
+                    }
+                    for (ItemStack result : rolled) {
+                        if (!result.isEmpty()) {
+                            addStacked(results, result.copy());
+                        }
+                    }
+                    accepted++;
+                }
+                if (accepted == 0) {
+                    break;
+                }
+                for (StackUse use : match.stackUses) {
+                    int amount = accepted * use.count;
+                    used[use.slot] += amount;
+                    expected[use.slot] = use.expected;
+                    remaining.get(use.slot).shrinkStack(amount, Action.EXECUTE);
+                }
+                for (FluidUse use : match.fluidUses) {
+                    int amount = accepted * use.amount;
+                    drained[use.tank] += amount;
+                    expectedFluids[use.tank] = use.expected;
+                    remainingTanks.get(use.tank).shrinkStack(amount, Action.EXECUTE);
+                }
+                catalysts.addAll(match.catalystUses);
+                count += accepted;
+                if (accepted < copies) {
+                    break;
+                }
+            }
+            if (count == 1) {
+                return this;
+            }
+            List<StackUse> combined = new ArrayList<>();
+            for (int slot = 0; slot < used.length; slot++) {
+                if (used[slot] > 0) {
+                    combined.add(new StackUse(slot, used[slot], expected[slot]));
+                }
+            }
+            List<FluidUse> combinedFluids = new ArrayList<>();
+            for (int tank = 0; tank < drained.length; tank++) {
+                if (drained[tank] > 0) {
+                    combinedFluids.add(new FluidUse(tank, drained[tank], expectedFluids[tank]));
+                }
+            }
+            List<FluidStack> produced = new ArrayList<>(fluidResults.size());
+            for (FluidStack fluid : fluidResults) {
+                produced.add(fluid.copyWithAmount(Math.multiplyExact(fluid.getAmount(), count)));
+            }
+            return new ExecutionPlan(id, duration, energyPerTick, combined, catalysts, combinedFluids,
+                    results, produced, candidate, count);
+        }
+
         Optional<ExecutionPlan> repeat(Level level,
                                        List<? extends IInventorySlot> slots,
                                        List<? extends IExtendedFluidTank> fluidTanks) {
-            if (!repeatable || !rotationGroups.isEmpty()) {
+            if (isFanProcessing()) {
                 return Optional.empty();
             }
             List<ItemStack> inventory = slots.stream().map(IInventorySlot::getStack).toList();
@@ -2010,17 +2054,9 @@ public final class SimulationRecipeResolver {
             if (!canPossiblyMatch(candidate, inventory, fluids, totalItems, totalFluid)) {
                 return Optional.empty();
             }
-            CandidateMatch repeated = match(candidate, inventory, fluids,
-                    totalItems, totalFluid).orElse(null);
+            Match repeated = matchOnce(candidate, inventory, fluids);
             return repeated == null ? Optional.empty()
-                    : Optional.of(createPlan(level,
-                    new HighestPriorityRoundRobin.Selection<>(repeated, null, 1)));
-        }
-
-        void advanceRoundRobin(RecipeRoundRobinState state) {
-            for (String rotationGroup : rotationGroups) {
-                state.advance(rotationGroup);
-            }
+                    : Optional.of(createPlan(level, repeated));
         }
 
         boolean stillValid(List<? extends IInventorySlot> slots,
@@ -2055,7 +2091,8 @@ public final class SimulationRecipeResolver {
         void consume(List<? extends IInventorySlot> slots,
                      List<? extends IExtendedFluidTank> fluidTanks) {
             for (StackUse use : stackUses) {
-                slots.get(use.slot).extractItem(use.count, Action.EXECUTE, AutomationType.INTERNAL);
+                // Extraction is capped to one vanilla stack, even for oversized factory slots.
+                slots.get(use.slot).shrinkStack(use.count, Action.EXECUTE);
             }
             for (FluidUse use : fluidUses) {
                 fluidTanks.get(use.tank).shrinkStack(use.amount, Action.EXECUTE);
@@ -2090,18 +2127,40 @@ public final class SimulationRecipeResolver {
         }
     }
 
-    private record ResolverContext(ItemPoolKey catalysts, boolean allowFluidProcessing) {
+    private record ResolverContext(ItemPoolKey catalysts, boolean allowFluidProcessing, RecipeTarget target) {
     }
 
     private record ResolutionCacheKey(ResolverContext context, ItemPoolKey items,
                                       FluidPoolKey fluids) {
     }
 
-    private record CachedResolution(List<Candidate> candidates) {
-        private static final CachedResolution NO_MATCH = new CachedResolution(List.of());
+    private record CachedResolution(@Nullable Candidate candidate) {
+        private static final CachedResolution NO_MATCH = new CachedResolution(null);
+    }
 
-        private CachedResolution {
-            candidates = List.copyOf(candidates);
+    private record RecipeOrder(Object2IntOpenHashMap<ResourceLocation> positions) {
+        private static RecipeOrder from(RecipeManager manager) {
+            var recipes = manager.getOrderedRecipes();
+            var positions = new Object2IntOpenHashMap<ResourceLocation>(recipes.size());
+            positions.defaultReturnValue(Integer.MAX_VALUE);
+            int index = 0;
+            for (RecipeHolder<?> recipe : recipes) {
+                positions.put(recipe.id(), index++);
+            }
+            return new RecipeOrder(positions);
+        }
+
+        private boolean prefers(Candidate candidate, Candidate other) {
+            int complexity = Candidate.COMPLEXITY.compare(candidate, other);
+            if (complexity != 0) {
+                return complexity > 0;
+            }
+            int candidateOrder = positions.getInt(candidate.sourceId);
+            int otherOrder = positions.getInt(other.sourceId);
+            if (candidateOrder != otherOrder) {
+                return candidateOrder < otherOrder;
+            }
+            return candidate.id.compareTo(other.id) < 0;
         }
     }
 
@@ -2363,7 +2422,8 @@ public final class SimulationRecipeResolver {
             Map<Item, List<Candidate>> mutableIndex = new IdentityHashMap<>();
             List<Candidate> unindexed = new ArrayList<>();
             for (Candidate candidate : all) {
-                Set<Item> anchor = candidate.metadata.get().anchorItems;
+                Set<Item> anchor = candidate.resultFactory instanceof FanRecipeResult fan
+                        && !fan.usesIngredientIndex() ? null : candidate.metadata.get().anchorItems;
                 if (anchor == null || anchor.isEmpty()) {
                     unindexed.add(candidate);
                     continue;
@@ -2394,44 +2454,102 @@ public final class SimulationRecipeResolver {
             }
             return List.copyOf(selected);
         }
+
+        @Nullable
+        private Candidate firstFanMatch(ItemStack stack, Level level, RecipeTarget target) {
+            SingleRecipeInput input = new SingleRecipeInput(stack);
+            Candidate first = null;
+            List<Candidate> indexed = byAnchorItem.get(stack.getItem());
+            if (indexed != null) {
+                for (Candidate candidate : indexed) {
+                    if (candidate.resultFactory instanceof FanRecipeResult fan
+                            && candidate.produces(target) && fan.recipe.matches(input, level)) {
+                        first = candidate;
+                        break;
+                    }
+                }
+            }
+            // Both lists retain recipe manager order. Custom predicates can
+            // precede the first indexed match even without an enumerable ingredient.
+            for (Candidate candidate : unindexed) {
+                if (candidate.resultFactory instanceof FanRecipeResult fan) {
+                    if (first != null && candidate.priority < first.priority) {
+                        break;
+                    }
+                    if (candidate.produces(target) && fan.recipe.matches(input, level)) {
+                        return candidate;
+                    }
+                }
+            }
+            return first;
+        }
     }
 
-    private record Candidate(ResourceLocation id, String process, List<Requirement> requirements,
+    private record Candidate(ResourceLocation id, @Nullable ResourceLocation sourceId,
+                             String process, List<Requirement> requirements,
                              List<FluidRequirement> fluidRequirements,
                              List<DisplayOutput> displayOutputs, List<FluidStack> fluidOutputs,
                              int sequenceSteps, int loops,
                              int complexity, int priority, int duration,
                              ResultFactory resultFactory, long energyPerTick,
                              Supplier<CandidateMetadata> metadata) {
-        private Candidate(ResourceLocation id, String process, List<Requirement> requirements,
+        // Select before rolling. Byproducts, containers and chance rolls cannot select a recipe.
+        private boolean produces(RecipeTarget target) {
+            return target == RecipeTarget.ANY
+                    || !displayOutputs.isEmpty() && target.matches(displayOutputs.getFirst().stack)
+                    || !fluidOutputs.isEmpty() && target.matches(fluidOutputs.getFirst());
+        }
+
+        // Count required item units (including tools) and fluid ingredients.
+        // More fluid in the same tank or more outputs do not make a recipe more complex.
+        private static final Comparator<Candidate> COMPLEXITY = Comparator
+                .comparingInt(Candidate::inputCount)
+                .thenComparingLong(candidate -> Math.max(1L, (long) candidate.sequenceSteps * candidate.loops));
+
+        private int inputCount() {
+            return metadata.get().inputCount;
+        }
+
+        private Candidate(ResourceLocation id, @Nullable ResourceLocation sourceId,
+                          String process, List<Requirement> requirements,
                           List<FluidRequirement> fluidRequirements,
                           List<DisplayOutput> displayOutputs, List<FluidStack> fluidOutputs,
                           int sequenceSteps, int loops, int complexity, int priority,
                           int duration, ResultFactory resultFactory, long energyPerTick) {
-            this(id, process, requirements, fluidRequirements, displayOutputs, fluidOutputs,
+            this(id, sourceId, process, requirements, fluidRequirements, displayOutputs, fluidOutputs,
                     sequenceSteps, loops, complexity, priority, duration, resultFactory,
                     energyPerTick, Suppliers.memoize(() ->
                             CandidateMetadata.compile(requirements, fluidRequirements)));
         }
 
-        private Candidate(ResourceLocation id, String process, List<Requirement> requirements,
+        private Candidate(ResourceLocation sourceId, String process, List<Requirement> requirements,
+                          List<FluidRequirement> fluidRequirements,
+                          List<DisplayOutput> displayOutputs, List<FluidStack> fluidOutputs,
+                          int sequenceSteps, int loops, int complexity, int priority,
+                          int duration, ResultFactory resultFactory, long energyPerTick) {
+            this(derivedId(sourceId, process), sourceId, process, requirements, fluidRequirements,
+                    displayOutputs, fluidOutputs, sequenceSteps, loops, complexity, priority,
+                    duration, resultFactory, energyPerTick);
+        }
+
+        private Candidate(ResourceLocation sourceId, String process, List<Requirement> requirements,
                           List<FluidRequirement> fluidRequirements,
                           List<DisplayOutput> displayOutputs, List<FluidStack> fluidOutputs,
                           int sequenceSteps, int loops, int complexity, int priority,
                           int duration, ResultFactory resultFactory) {
-            this(id, process, requirements, fluidRequirements, displayOutputs, fluidOutputs,
+            this(sourceId, process, requirements, fluidRequirements, displayOutputs, fluidOutputs,
                     sequenceSteps, loops, complexity, priority, duration, resultFactory, 0L);
         }
 
-        private Candidate(ResourceLocation id, String process, List<Requirement> requirements,
+        private Candidate(ResourceLocation sourceId, String process, List<Requirement> requirements,
                           List<DisplayOutput> displayOutputs, int sequenceSteps, int loops,
                           int complexity, int priority, int duration, ResultFactory resultFactory) {
-            this(id, process, requirements, List.of(), displayOutputs, List.of(),
+            this(sourceId, process, requirements, List.of(), displayOutputs, List.of(),
                     sequenceSteps, loops, complexity, priority, duration, resultFactory, 0L);
         }
 
         private Candidate withEnergyPerTick(long energyPerTick) {
-            return new Candidate(id, process, requirements, fluidRequirements,
+            return new Candidate(id, sourceId, process, requirements, fluidRequirements,
                     displayOutputs, fluidOutputs, sequenceSteps, loops, complexity,
                     priority, duration, resultFactory, energyPerTick, metadata);
         }
@@ -2449,11 +2567,11 @@ public final class SimulationRecipeResolver {
         }
 
         boolean isFanProcessing() {
-            return process.startsWith("fan_");
+            return resultFactory instanceof FanRecipeResult;
         }
     }
 
-    private record CandidateMetadata(int consumedPerRun, int fluidConsumedPerRun,
+    private record CandidateMetadata(int inputCount, int consumedPerRun, int fluidConsumedPerRun,
                                      int[] consumedRequirements,
                                      boolean directItemAllocation,
                                      boolean directFluidAllocation,
@@ -2471,6 +2589,7 @@ public final class SimulationRecipeResolver {
         private static CandidateMetadata compile(List<Requirement> requirements,
                                                  List<FluidRequirement> fluids) {
             DIAGNOSTICS.metadataBuilds.increment();
+            int inputs = fluids.size();
             int consumed = 0;
             List<Integer> consumedIndexes = new ArrayList<>();
             List<RequirementDomain> consumedDomains = new ArrayList<>();
@@ -2478,6 +2597,7 @@ public final class SimulationRecipeResolver {
             boolean direct = true;
             for (int index = 0; index < requirements.size(); index++) {
                 Requirement requirement = requirements.get(index);
+                inputs = Math.addExact(inputs, requirement.count);
                 if (requirement.consumed) {
                     consumed = Math.addExact(consumed, requirement.count);
                     consumedIndexes.add(index);
@@ -2532,7 +2652,7 @@ public final class SimulationRecipeResolver {
                 fluidDomains.add(options);
             }
             int[] indexes = consumedIndexes.stream().mapToInt(Integer::intValue).toArray();
-            return new CandidateMetadata(consumed, fluidConsumed, indexes,
+            return new CandidateMetadata(inputs, consumed, fluidConsumed, indexes,
                     direct, directFluids, smallestAnchor);
         }
 
@@ -2581,6 +2701,24 @@ public final class SimulationRecipeResolver {
 
     @FunctionalInterface
     private interface ResultFactory extends BiFunction<Level, Match, List<ItemStack>> {
+    }
+
+    private record FanRecipeResult(Recipe<SingleRecipeInput> recipe) implements ResultFactory {
+        @Override
+        public List<ItemStack> apply(Level level, Match match) {
+            return apply(level, match.firstAssignedStack());
+        }
+
+        private List<ItemStack> apply(Level level, ItemStack unit) {
+            return RecipeApplier.applyRecipeOn(level, unit.copy(), recipe, false);
+        }
+
+        private boolean usesIngredientIndex() {
+            Class<?> type = recipe.getClass();
+            return type == SmeltingRecipe.class || type == BlastingRecipe.class
+                    || type == SmokingRecipe.class || type == SplashingRecipe.class
+                    || type == HauntingRecipe.class;
+        }
     }
 
     public record DisplayInput(Ingredient ingredient, int count, boolean consumed) {
@@ -2658,16 +2796,6 @@ public final class SimulationRecipeResolver {
     }
 
     private record FluidUse(int tank, int amount, FluidStack expected) {
-    }
-
-    private record CandidateMatch(Candidate candidate, Match match, int maximumRuns) {
-        private static final Comparator<CandidateMatch> PREFERENCE_ORDER = Comparator
-                .comparingInt((CandidateMatch value) -> value.candidate.consumedPerRun())
-                .thenComparingInt(value -> value.candidate.fluidConsumedPerRun())
-                .thenComparingInt(value -> value.candidate.complexity)
-                .thenComparingInt(value -> value.candidate.requirements.size())
-                .thenComparingInt(CandidateMatch::maximumRuns)
-                .thenComparingInt(value -> value.candidate.priority);
     }
 
     private static final class FlowNetwork {

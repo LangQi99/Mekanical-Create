@@ -1,0 +1,19 @@
+{
+  "neoforge:conditions": [{ "type": "neoforge:mod_loaded", "modid": "mekanism_extras" }],
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "key": {
+    "A": { "item": "mekanism:alloy_atomic" },
+    "P": { "item": "create:precision_mechanism" },
+    "S": { "item": "mekanism_extras:upgrade_stack" }
+  },
+  "pattern": [
+    "ASA",
+    "SPS",
+    "ASA"
+  ],
+  "result": {
+    "count": 1,
+    "id": "mekanicalcreate:mekanical_factory_stack_core"
+  }
+}

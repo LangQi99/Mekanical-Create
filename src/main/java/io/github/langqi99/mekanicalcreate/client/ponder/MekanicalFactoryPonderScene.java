@@ -201,7 +201,7 @@ public final class MekanicalFactoryPonderScene {
         scene.overlay().showText(50)
                 .attachKeyFrame()
                 .colored(PonderPalette.BLUE)
-                .text("Every Energy Core adds 100 kFE of storage")
+                .text("Every Energy Core adds 100 kJ of storage")
                 .placeNearTarget()
                 .pointAt(util.vector().centerOf(4, 3, 3));
         scene.idle(58);
@@ -231,6 +231,24 @@ public final class MekanicalFactoryPonderScene {
                 .placeNearTarget()
                 .pointAt(util.vector().centerOf(5, 3, 4));
         scene.idle(58);
+
+        ModBlocks.MEKANICAL_FACTORY_STACK_CORE.ifPresent(core -> {
+            // Swap the two front cores so the other upgrades never hide the example.
+            List<BlockPos> front = SPEED_CORES.subList(0, 2);
+            Selection stack = positions(util, front);
+            scene.world().hideSection(stack, Direction.NORTH);
+            scene.idle(18);
+            placeBlocks(scene, front, core.get().defaultBlockState());
+            scene.world().showSection(stack, Direction.SOUTH);
+            scene.overlay().showOutline(PonderPalette.FAST, "stack_cores", stack, 60);
+            scene.overlay().showText(60)
+                    .attachKeyFrame()
+                    .colored(PonderPalette.FAST)
+                    .text("Each of the first 8 Stack Cores doubles batch size, up to 256 operations")
+                    .placeNearTarget()
+                    .pointAt(util.vector().blockSurface(front.getLast(), Direction.NORTH));
+            scene.idle(68);
+        });
 
         scene.rotateCameraY(-18);
         scene.world().showSection(frontFace, Direction.SOUTH);

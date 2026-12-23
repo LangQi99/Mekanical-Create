@@ -2,6 +2,7 @@ package io.github.langqi99.mekanicalcreate.client;
 
 import dev.engine_room.flywheel.lib.model.baked.PartialModel;
 import io.github.langqi99.mekanicalcreate.MekanicalCreate;
+import io.github.langqi99.mekanicalcreate.registry.FactoryAddons;
 import io.github.langqi99.mekanicalcreate.registry.ModBlockEntities;
 import io.github.langqi99.mekanicalcreate.registry.ModStress;
 import net.minecraft.resources.ResourceLocation;
@@ -32,6 +33,8 @@ public final class ClientRenderers {
                 MachineShaftHubRenderer::new);
         event.registerBlockEntityRenderer(ModBlockEntities.ULTIMATE_MEKANICAL_FACTORY.get(),
                 MachineShaftHubRenderer::new);
+        FactoryAddons.extended().forEach(factory -> event.registerBlockEntityRenderer(
+                factory.tile().get(), MachineShaftHubRenderer::new));
         event.registerBlockEntityRenderer(ModBlockEntities.FLUID_MEKANICAL_FACTORY.get(),
                 MachineShaftHubRenderer::new);
     }

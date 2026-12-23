@@ -47,6 +47,7 @@ public final class FluidMekanicalFactoryScreen extends GuiMekanismTile<
     @Override
     protected void addGuiElements() {
         super.addGuiElements();
+        OutputLockWidget.add(this, menu, tile, this::addRenderableWidget);
         inputGauges.clear();
         outputGauges.clear();
         addRenderableWidget(new GuiVerticalPowerBar(this, tile.getEnergyContainer(),

@@ -6,8 +6,10 @@ import io.github.langqi99.mekanicalcreate.client.FluidMekanicalFactoryScreen;
 import io.github.langqi99.mekanicalcreate.content.SimulationRecipeResolver;
 import io.github.langqi99.mekanicalcreate.content.SimulationDisplayRecipeCatalog;
 import io.github.langqi99.mekanicalcreate.content.RecipeRegistrationQueue;
+import io.github.langqi99.mekanicalcreate.registry.FactoryAddons;
 import io.github.langqi99.mekanicalcreate.registry.ModBlocks;
 import io.github.langqi99.mekanicalcreate.registry.ModMenus;
+import java.util.ArrayList;
 import java.util.List;
 import mezz.jei.api.IModPlugin;
 import mezz.jei.api.JeiPlugin;
@@ -45,13 +47,15 @@ public final class MekanicalCreateJeiPlugin implements IModPlugin {
     }
 
     private static List<ItemStack> factoryStacks() {
-        return List.of(
+        List<ItemStack> stacks = new ArrayList<>(List.of(
                 chamberStack(),
                 new ItemStack(ModBlocks.BASIC_MEKANICAL_FACTORY.get()),
                 new ItemStack(ModBlocks.ADVANCED_MEKANICAL_FACTORY.get()),
                 new ItemStack(ModBlocks.ELITE_MEKANICAL_FACTORY.get()),
                 new ItemStack(ModBlocks.ULTIMATE_MEKANICAL_FACTORY.get())
-        );
+        ));
+        FactoryAddons.extended().forEach(factory -> stacks.add(new ItemStack(factory.block())));
+        return stacks;
     }
 
     private static ItemStack fluidFactoryStack() {

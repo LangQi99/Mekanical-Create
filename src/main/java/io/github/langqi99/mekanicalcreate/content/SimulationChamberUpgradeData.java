@@ -18,6 +18,8 @@ import net.neoforged.neoforge.fluids.FluidStack;
  * so removal hooks cannot empty the old slot objects before restoration.
  */
 final class SimulationChamberUpgradeData extends MachineUpgradeData {
+    final OutputLocks outputLocks;
+    final RecipeTarget patternTarget;
     final long storedEnergy;
     final CompoundTag energySlotData;
     final List<CompoundTag> inputSlotData;
@@ -29,9 +31,11 @@ final class SimulationChamberUpgradeData extends MachineUpgradeData {
                                  int[] progress, EnergyInventorySlot energySlot,
                                  List<IInventorySlot> inputSlots, List<IInventorySlot> outputSlots,
                                  List<IExtendedFluidTank> fluidTanks,
-                                 List<ITileComponent> components) {
+                                 List<ITileComponent> components, OutputLocks outputLocks, RecipeTarget patternTarget) {
         super(provider, redstone, controlType, energyContainer, progress, energySlot,
                 inputSlots, outputSlots, false, components);
+        this.outputLocks = outputLocks;
+        this.patternTarget = patternTarget;
         storedEnergy = energyContainer.getEnergy();
         energySlotData = energySlot.serializeNBT(provider).copy();
         inputSlotData = inputSlots.stream()

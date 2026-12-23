@@ -6,6 +6,7 @@ import io.github.langqi99.mekanicalcreate.content.MachineShaftPlacement;
 import io.github.langqi99.mekanicalcreate.content.MekanicalFactoryMultiblockData;
 import io.github.langqi99.mekanicalcreate.content.MekanicalFactoryMultiblockCache;
 import io.github.langqi99.mekanicalcreate.content.MekanicalFactoryValidator;
+import io.github.langqi99.mekanicalcreate.content.OutputLockPayload;
 import io.github.langqi99.mekanicalcreate.content.SimulationRecipeResolver;
 import io.github.langqi99.mekanicalcreate.registry.ModBlockEntities;
 import io.github.langqi99.mekanicalcreate.registry.ModBlocks;
@@ -40,6 +41,7 @@ public final class MekanicalCreate {
         ModMenus.register(modBus);
         ModItems.register(modBus);
         ModStress.register(modBus);
+        modBus.addListener(OutputLockPayload::register);
         modBus.addListener((FMLCommonSetupEvent event) -> event.enqueueWork(MachineShaftPlacement::register));
         NeoForge.EVENT_BUS.addListener(this::onDatapackSync);
         NeoForge.EVENT_BUS.addListener(this::registerCommands);

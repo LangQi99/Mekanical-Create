@@ -6,7 +6,9 @@ import io.github.langqi99.mekanicalcreate.content.MekanicalFactoryControllerBloc
 import io.github.langqi99.mekanicalcreate.content.MekanicalFactoryPortBlockEntity;
 import io.github.langqi99.mekanicalcreate.content.MekanicalFactoryUpgradeCoreBlockEntity;
 import io.github.langqi99.mekanicalcreate.content.SimulationChamberBlockEntity;
+import java.util.Optional;
 import mekanism.common.capabilities.Capabilities;
+import mekanism.common.registration.impl.BlockRegistryObject;
 import mekanism.common.registration.impl.TileEntityTypeDeferredRegister;
 import mekanism.common.registration.impl.TileEntityTypeRegistryObject;
 import mekanism.common.tile.base.TileEntityMekanism;
@@ -15,15 +17,11 @@ import net.neoforged.bus.api.IEventBus;
 public final class ModBlockEntities {
     private static final TileEntityTypeDeferredRegister TYPES = new TileEntityTypeDeferredRegister(MekanicalCreate.MOD_ID);
 
-    public static final TileEntityTypeRegistryObject<SimulationChamberBlockEntity> SIMULATION_CHAMBER = TYPES
-            .mekBuilder(ModBlocks.SIMULATION_CHAMBER, SimulationChamberBlockEntity::new)
-            .clientTicker(TileEntityMekanism::tickClient)
-            .serverTicker(TileEntityMekanism::tickServer)
-            .withSimple(Capabilities.CONFIG_CARD)
-            .build();
+    public static final TileEntityTypeRegistryObject<SimulationChamberBlockEntity> SIMULATION_CHAMBER =
+            registerMachine(ModBlocks.SIMULATION_CHAMBER);
 
     public static final TileEntityTypeRegistryObject<MekanicalFactoryControllerBlockEntity> FLUID_MEKANICAL_FACTORY = TYPES
-            .mekBuilder(ModBlocks.FLUID_MEKANICAL_FACTORY, MekanicalFactoryControllerBlockEntity::new)
+            .mekBuilder(ModBlocks.FLUID_MEKANICAL_FACTORY, FactoryAddons::controller)
             .clientTicker(TileEntityMekanism::tickClient)
             .serverTicker(TileEntityMekanism::tickServer)
             .without(Capabilities.ITEM.block())
@@ -51,6 +49,13 @@ public final class ModBlockEntities {
             .serverTicker(TileEntityMekanism::tickServer)
             .build();
 
+    static final Optional<TileEntityTypeRegistryObject<MekanicalFactoryUpgradeCoreBlockEntity>> MEKANICAL_FACTORY_STACK_CORE =
+            ModBlocks.MEKANICAL_FACTORY_STACK_CORE.map(block -> TYPES
+                    .mekBuilder(block, (pos, state) -> new MekanicalFactoryUpgradeCoreBlockEntity(block, pos, state))
+                    .clientTicker(TileEntityMekanism::tickClient)
+                    .serverTicker(TileEntityMekanism::tickServer)
+                    .build());
+
     public static final TileEntityTypeRegistryObject<MekanicalFactoryUpgradeCoreBlockEntity> MEKANICAL_FACTORY_ENERGY_CORE = TYPES
             .mekBuilder(ModBlocks.MEKANICAL_FACTORY_ENERGY_CORE,
                     (pos, state) -> new MekanicalFactoryUpgradeCoreBlockEntity(
@@ -75,37 +80,25 @@ public final class ModBlockEntities {
             .serverTicker(TileEntityMekanism::tickServer)
             .build();
 
-    public static final TileEntityTypeRegistryObject<SimulationChamberBlockEntity> BASIC_MEKANICAL_FACTORY = TYPES
-            .mekBuilder(ModBlocks.BASIC_MEKANICAL_FACTORY,
-                    (pos, state) -> new SimulationChamberBlockEntity(ModBlocks.BASIC_MEKANICAL_FACTORY, pos, state))
-            .clientTicker(TileEntityMekanism::tickClient)
-            .serverTicker(TileEntityMekanism::tickServer)
-            .withSimple(Capabilities.CONFIG_CARD)
-            .build();
+    public static final TileEntityTypeRegistryObject<SimulationChamberBlockEntity> BASIC_MEKANICAL_FACTORY =
+            registerMachine(ModBlocks.BASIC_MEKANICAL_FACTORY);
 
-    public static final TileEntityTypeRegistryObject<SimulationChamberBlockEntity> ADVANCED_MEKANICAL_FACTORY = TYPES
-            .mekBuilder(ModBlocks.ADVANCED_MEKANICAL_FACTORY,
-                    (pos, state) -> new SimulationChamberBlockEntity(ModBlocks.ADVANCED_MEKANICAL_FACTORY, pos, state))
-            .clientTicker(TileEntityMekanism::tickClient)
-            .serverTicker(TileEntityMekanism::tickServer)
-            .withSimple(Capabilities.CONFIG_CARD)
-            .build();
+    public static final TileEntityTypeRegistryObject<SimulationChamberBlockEntity> ADVANCED_MEKANICAL_FACTORY =
+            registerMachine(ModBlocks.ADVANCED_MEKANICAL_FACTORY);
 
-    public static final TileEntityTypeRegistryObject<SimulationChamberBlockEntity> ELITE_MEKANICAL_FACTORY = TYPES
-            .mekBuilder(ModBlocks.ELITE_MEKANICAL_FACTORY,
-                    (pos, state) -> new SimulationChamberBlockEntity(ModBlocks.ELITE_MEKANICAL_FACTORY, pos, state))
-            .clientTicker(TileEntityMekanism::tickClient)
-            .serverTicker(TileEntityMekanism::tickServer)
-            .withSimple(Capabilities.CONFIG_CARD)
-            .build();
+    public static final TileEntityTypeRegistryObject<SimulationChamberBlockEntity> ELITE_MEKANICAL_FACTORY =
+            registerMachine(ModBlocks.ELITE_MEKANICAL_FACTORY);
 
-    public static final TileEntityTypeRegistryObject<SimulationChamberBlockEntity> ULTIMATE_MEKANICAL_FACTORY = TYPES
-            .mekBuilder(ModBlocks.ULTIMATE_MEKANICAL_FACTORY,
-                    (pos, state) -> new SimulationChamberBlockEntity(ModBlocks.ULTIMATE_MEKANICAL_FACTORY, pos, state))
-            .clientTicker(TileEntityMekanism::tickClient)
-            .serverTicker(TileEntityMekanism::tickServer)
-            .withSimple(Capabilities.CONFIG_CARD)
-            .build();
+    public static final TileEntityTypeRegistryObject<SimulationChamberBlockEntity> ULTIMATE_MEKANICAL_FACTORY =
+            registerMachine(ModBlocks.ULTIMATE_MEKANICAL_FACTORY);
+
+    static TileEntityTypeRegistryObject<SimulationChamberBlockEntity> registerMachine(BlockRegistryObject<?, ?> block) {
+        return TYPES.mekBuilder(block, (pos, state) -> FactoryAddons.machine(block, pos, state))
+                .clientTicker(TileEntityMekanism::tickClient)
+                .serverTicker(TileEntityMekanism::tickServer)
+                .withSimple(Capabilities.CONFIG_CARD)
+                .build();
+    }
 
     private ModBlockEntities() {
     }

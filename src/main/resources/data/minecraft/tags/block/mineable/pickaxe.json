@@ -6,6 +6,7 @@
     "mekanicalcreate:mekanical_factory_casing",
     "mekanicalcreate:mekanical_factory_port",
     "mekanicalcreate:mekanical_factory_speed_core",
+    { "id": "mekanicalcreate:mekanical_factory_stack_core", "required": false },
     "mekanicalcreate:mekanical_factory_energy_core",
     "mekanicalcreate:mekanical_factory_fluid_core",
     "mekanicalcreate:mekanical_factory_catalyst_core",
@@ -13,6 +14,10 @@
     "mekanicalcreate:advanced_mekanical_factory",
     "mekanicalcreate:elite_mekanical_factory",
     "mekanicalcreate:ultimate_mekanical_factory",
+    { "id": "mekanicalcreate:absolute_mekanical_factory", "required": false },
+    { "id": "mekanicalcreate:supreme_mekanical_factory", "required": false },
+    { "id": "mekanicalcreate:cosmic_mekanical_factory", "required": false },
+    { "id": "mekanicalcreate:infinite_mekanical_factory", "required": false },
     "mekanicalcreate:mekanical_factory_stress_port"
   ]
 }

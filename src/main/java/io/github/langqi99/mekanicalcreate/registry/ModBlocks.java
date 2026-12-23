@@ -11,6 +11,7 @@ import io.github.langqi99.mekanicalcreate.content.MekanicalFactoryUpgradeCoreBlo
 import io.github.langqi99.mekanicalcreate.content.BlockMekanicalMachine;
 import io.github.langqi99.mekanicalcreate.content.SimulationChamberBlockEntity;
 import io.github.langqi99.mekanicalcreate.content.ModBlockShapes;
+import java.util.Optional;
 import mekanism.api.tier.BaseTier;
 import mekanism.common.attachments.component.AttachedEjector;
 import mekanism.common.attachments.component.AttachedSideConfig;
@@ -37,6 +38,7 @@ import mekanism.common.registries.MekanismSounds;
 import mekanism.common.tier.FactoryTier;
 import net.minecraft.world.level.material.MapColor;
 import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.ModList;
 
 public final class ModBlocks {
     private static final BlockDeferredRegister BLOCKS = new BlockDeferredRegister(MekanicalCreate.MOD_ID);
@@ -56,12 +58,7 @@ public final class ModBlocks {
     public static final BlockRegistryObject<
             BlockTile<SimulationChamberBlockEntity, Machine<SimulationChamberBlockEntity>>,
             ItemBlockTooltip<BlockTile<SimulationChamberBlockEntity, Machine<SimulationChamberBlockEntity>>>> SIMULATION_CHAMBER =
-            BLOCKS.register("simulation_chamber",
-                    () -> (BlockTile<SimulationChamberBlockEntity, Machine<SimulationChamberBlockEntity>>) new BlockMekanicalMachine<>(SIMULATION_CHAMBER_TYPE, properties -> properties.mapColor(MapColor.METAL)),
-                    (block, properties) -> new ItemBlockTooltip<>(block, true, properties
-                            .component(MekanismDataComponents.EJECTOR, AttachedEjector.DEFAULT)
-                            .component(MekanismDataComponents.SIDE_CONFIG, AttachedSideConfig.EXTRA_MACHINE)))
-                    .forItemHolder(holder -> addItemAttachments(holder));
+            registerMachine("simulation_chamber", SIMULATION_CHAMBER_TYPE);
 
     public static final BlockTypeTile<MekanicalFactoryControllerBlockEntity> FLUID_MEKANICAL_FACTORY_TYPE =
             BlockTileBuilder
@@ -126,6 +123,22 @@ public final class ModBlocks {
                             properties -> properties.mapColor(MapColor.METAL)),
                     (block, properties) -> new ItemBlockTooltip<>(block, true, properties));
 
+    public static final Optional<BlockRegistryObject<?, ?>> MEKANICAL_FACTORY_STACK_CORE = registerStackCore();
+
+    private static Optional<BlockRegistryObject<?, ?>> registerStackCore() {
+        if (!ModList.get().isLoaded("mekanism_extras")) {
+            return Optional.empty();
+        }
+        BlockTypeTile<MekanicalFactoryUpgradeCoreBlockEntity> type = BlockTileBuilder
+                .createBlock(() -> ModBlockEntities.MEKANICAL_FACTORY_STACK_CORE.orElseThrow(),
+                        ModLang.DESCRIPTION_MEKANICAL_FACTORY_STACK_CORE)
+                .internalMultiblock()
+                .build();
+        return Optional.of(BLOCKS.register("mekanical_factory_stack_core",
+                () -> new BlockTile<>(type, properties -> properties.mapColor(MapColor.METAL)),
+                (block, properties) -> new ItemBlockTooltip<>(block, true, properties)));
+    }
+
     public static final BlockTypeTile<MekanicalFactoryUpgradeCoreBlockEntity> MEKANICAL_FACTORY_ENERGY_CORE_TYPE =
             BlockTileBuilder
                     .createBlock(() -> ModBlockEntities.MEKANICAL_FACTORY_ENERGY_CORE,
@@ -186,12 +199,7 @@ public final class ModBlocks {
     public static final BlockRegistryObject<
             BlockTile<SimulationChamberBlockEntity, Machine<SimulationChamberBlockEntity>>,
             ItemBlockTooltip<BlockTile<SimulationChamberBlockEntity, Machine<SimulationChamberBlockEntity>>>> BASIC_MEKANICAL_FACTORY =
-            BLOCKS.register("basic_mekanical_factory",
-                    () -> (BlockTile<SimulationChamberBlockEntity, Machine<SimulationChamberBlockEntity>>) new BlockMekanicalMachine<>(BASIC_MEKANICAL_FACTORY_TYPE, properties -> properties.mapColor(MapColor.METAL)),
-                    (block, properties) -> new ItemBlockTooltip<>(block, true, properties
-                            .component(MekanismDataComponents.EJECTOR, AttachedEjector.DEFAULT)
-                            .component(MekanismDataComponents.SIDE_CONFIG, AttachedSideConfig.EXTRA_MACHINE)))
-                    .forItemHolder(holder -> addItemAttachments(holder));
+            registerMachine("basic_mekanical_factory", BASIC_MEKANICAL_FACTORY_TYPE);
 
     public static final Machine<SimulationChamberBlockEntity> ADVANCED_MEKANICAL_FACTORY_TYPE = MachineBuilder
             .createMachine(() -> ModBlockEntities.ADVANCED_MEKANICAL_FACTORY, ModLang.DESCRIPTION_SIMULATION_CHAMBER)
@@ -208,12 +216,7 @@ public final class ModBlocks {
     public static final BlockRegistryObject<
             BlockTile<SimulationChamberBlockEntity, Machine<SimulationChamberBlockEntity>>,
             ItemBlockTooltip<BlockTile<SimulationChamberBlockEntity, Machine<SimulationChamberBlockEntity>>>> ADVANCED_MEKANICAL_FACTORY =
-            BLOCKS.register("advanced_mekanical_factory",
-                    () -> (BlockTile<SimulationChamberBlockEntity, Machine<SimulationChamberBlockEntity>>) new BlockMekanicalMachine<>(ADVANCED_MEKANICAL_FACTORY_TYPE, properties -> properties.mapColor(MapColor.METAL)),
-                    (block, properties) -> new ItemBlockTooltip<>(block, true, properties
-                            .component(MekanismDataComponents.EJECTOR, AttachedEjector.DEFAULT)
-                            .component(MekanismDataComponents.SIDE_CONFIG, AttachedSideConfig.EXTRA_MACHINE)))
-                    .forItemHolder(holder -> addItemAttachments(holder));
+            registerMachine("advanced_mekanical_factory", ADVANCED_MEKANICAL_FACTORY_TYPE);
 
     public static final Machine<SimulationChamberBlockEntity> ELITE_MEKANICAL_FACTORY_TYPE = MachineBuilder
             .createMachine(() -> ModBlockEntities.ELITE_MEKANICAL_FACTORY, ModLang.DESCRIPTION_SIMULATION_CHAMBER)
@@ -230,12 +233,7 @@ public final class ModBlocks {
     public static final BlockRegistryObject<
             BlockTile<SimulationChamberBlockEntity, Machine<SimulationChamberBlockEntity>>,
             ItemBlockTooltip<BlockTile<SimulationChamberBlockEntity, Machine<SimulationChamberBlockEntity>>>> ELITE_MEKANICAL_FACTORY =
-            BLOCKS.register("elite_mekanical_factory",
-                    () -> (BlockTile<SimulationChamberBlockEntity, Machine<SimulationChamberBlockEntity>>) new BlockMekanicalMachine<>(ELITE_MEKANICAL_FACTORY_TYPE, properties -> properties.mapColor(MapColor.METAL)),
-                    (block, properties) -> new ItemBlockTooltip<>(block, true, properties
-                            .component(MekanismDataComponents.EJECTOR, AttachedEjector.DEFAULT)
-                            .component(MekanismDataComponents.SIDE_CONFIG, AttachedSideConfig.EXTRA_MACHINE)))
-                    .forItemHolder(holder -> addItemAttachments(holder));
+            registerMachine("elite_mekanical_factory", ELITE_MEKANICAL_FACTORY_TYPE);
 
     public static final Machine<SimulationChamberBlockEntity> ULTIMATE_MEKANICAL_FACTORY_TYPE = MachineBuilder
             .createMachine(() -> ModBlockEntities.ULTIMATE_MEKANICAL_FACTORY, ModLang.DESCRIPTION_SIMULATION_CHAMBER)
@@ -251,12 +249,20 @@ public final class ModBlocks {
     public static final BlockRegistryObject<
             BlockTile<SimulationChamberBlockEntity, Machine<SimulationChamberBlockEntity>>,
             ItemBlockTooltip<BlockTile<SimulationChamberBlockEntity, Machine<SimulationChamberBlockEntity>>>> ULTIMATE_MEKANICAL_FACTORY =
-            BLOCKS.register("ultimate_mekanical_factory",
-                    () -> (BlockTile<SimulationChamberBlockEntity, Machine<SimulationChamberBlockEntity>>) new BlockMekanicalMachine<>(ULTIMATE_MEKANICAL_FACTORY_TYPE, properties -> properties.mapColor(MapColor.METAL)),
-                    (block, properties) -> new ItemBlockTooltip<>(block, true, properties
-                            .component(MekanismDataComponents.EJECTOR, AttachedEjector.DEFAULT)
-                            .component(MekanismDataComponents.SIDE_CONFIG, AttachedSideConfig.EXTRA_MACHINE)))
-                    .forItemHolder(holder -> addItemAttachments(holder));
+            registerMachine("ultimate_mekanical_factory", ULTIMATE_MEKANICAL_FACTORY_TYPE);
+
+    static BlockRegistryObject<
+            BlockTile<SimulationChamberBlockEntity, Machine<SimulationChamberBlockEntity>>,
+            ItemBlockTooltip<BlockTile<SimulationChamberBlockEntity, Machine<SimulationChamberBlockEntity>>>> registerMachine(
+            String name, Machine<SimulationChamberBlockEntity> type) {
+        return BLOCKS.register(name,
+                () -> (BlockTile<SimulationChamberBlockEntity, Machine<SimulationChamberBlockEntity>>)
+                        new BlockMekanicalMachine<>(type, properties -> properties.mapColor(MapColor.METAL)),
+                (block, properties) -> new ItemBlockTooltip<>(block, true, properties
+                        .component(MekanismDataComponents.EJECTOR, AttachedEjector.DEFAULT)
+                        .component(MekanismDataComponents.SIDE_CONFIG, AttachedSideConfig.EXTRA_MACHINE)))
+                .forItemHolder(ModBlocks::addItemAttachments);
+    }
 
     private static void addItemAttachments(ItemRegistryObject<? extends ItemBlockTooltip<?>> holder) {
         holder.addAttachmentOnlyContainers(ContainerType.ITEM, () -> ItemSlotsBuilder.builder()
@@ -271,6 +277,7 @@ public final class ModBlocks {
     }
 
     public static void register(IEventBus bus) {
+        FactoryAddons.register();
         BLOCKS.register(bus);
     }
 }

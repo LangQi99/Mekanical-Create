@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.BiPredicate;
 import java.util.function.Supplier;
 
 /**
@@ -12,9 +13,15 @@ import java.util.function.Supplier;
  */
 final class StackedOutputCapacity<K> {
     private final int slotCount;
+    private final BiPredicate<Integer, K> accepts;
     private List<Stack<K>> contents;
 
     StackedOutputCapacity(int slotCount, List<Stack<K>> initialContents) {
+        this(slotCount, initialContents, (slot, key) -> true);
+    }
+
+    StackedOutputCapacity(int slotCount, List<Stack<K>> initialContents, BiPredicate<Integer, K> accepts) {
+        this.accepts = accepts;
         if (slotCount <= 0) {
             throw new IllegalArgumentException("slotCount must be positive");
         }
@@ -40,7 +47,8 @@ final class StackedOutputCapacity<K> {
             }
             for (int slot = 0; slot < slotCount && remaining > 0; slot++) {
                 Stack<K> stored = candidate.get(slot);
-                if (stored.count == 0 || !Objects.equals(stored.key, result.key)) {
+                if (stored.count == 0 || !Objects.equals(stored.key, result.key)
+                        || !accepts.test(slot, result.key)) {
                     continue;
                 }
                 int limit = Math.min(stored.maxStackSize, result.maxStackSize);
@@ -51,7 +59,7 @@ final class StackedOutputCapacity<K> {
                 }
             }
             for (int slot = 0; slot < slotCount && remaining > 0; slot++) {
-                if (candidate.get(slot).count != 0) {
+                if (candidate.get(slot).count != 0 || !accepts.test(slot, result.key)) {
                     continue;
                 }
                 int accepted = Math.min(remaining, result.maxStackSize);
@@ -103,7 +111,7 @@ final class StackedOutputCapacity<K> {
     }
 
     StackedOutputCapacity<K> copy() {
-        return new StackedOutputCapacity<>(slotCount, contents);
+        return new StackedOutputCapacity<>(slotCount, contents, accepts);
     }
 
     List<Stack<K>> snapshot() {

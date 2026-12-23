@@ -5,6 +5,7 @@ import java.util.List;
 import mekanism.api.energy.IEnergyContainer;
 import mekanism.api.fluid.IExtendedFluidTank;
 import mekanism.api.inventory.IInventorySlot;
+import mekanism.common.inventory.container.MekanismContainer;
 import mekanism.common.inventory.slot.InputInventorySlot;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
@@ -12,7 +13,9 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 
-public final class MekanicalFactoryControllerBlockEntity extends MekanicalFactoryBlockEntity implements KineticMachine {
+public class MekanicalFactoryControllerBlockEntity extends MekanicalFactoryBlockEntity implements KineticMachine, OutputLockHost {
+    private OutputLocks outputLocks = OutputLocks.NONE;
+    private RecipeTarget patternTarget = RecipeTarget.ANY;
     private final MachineShaft shaft = new MachineShaft(this);
 
     public MekanicalFactoryControllerBlockEntity(BlockPos pos, BlockState state) {
@@ -36,6 +39,40 @@ public final class MekanicalFactoryControllerBlockEntity extends MekanicalFactor
         return getMultiblock().getEnergyContainer();
     }
 
+    @Override
+    public RecipeTarget getPatternTarget() {
+        return patternTarget;
+    }
+
+    @Override
+    public void setPatternTarget(RecipeTarget target) {
+        if (!patternTarget.equals(target)) {
+            patternTarget = target;
+            markForSave();
+        }
+    }
+
+    @Override
+    public OutputLocks getOutputLocks() {
+        return outputLocks;
+    }
+
+    @Override
+    public void setOutputLocks(OutputLocks locks) {
+        if (!outputLocks.equals(locks)) {
+            outputLocks = locks;
+            if (!isRemote()) {
+                markForSave();
+            }
+        }
+    }
+
+    @Override
+    public void addContainerTrackers(MekanismContainer container) {
+        super.addContainerTrackers(container);
+        trackOutputLocks(container);
+    }
+
     public List<InputInventorySlot> getInputSlots() {
         return getMultiblock().getInputSlots();
     }
@@ -44,6 +81,7 @@ public final class MekanicalFactoryControllerBlockEntity extends MekanicalFactor
         return getMultiblock().getCatalystSlots();
     }
 
+    @Override
     public List<IInventorySlot> getOutputSlots() {
         return getMultiblock().getOutputSlotsForPort();
     }
@@ -155,12 +193,16 @@ public final class MekanicalFactoryControllerBlockEntity extends MekanicalFactor
     @Override
     public void saveAdditional(CompoundTag tag, HolderLookup.Provider provider) {
         super.saveAdditional(tag, provider);
+        outputLocks.save(tag);
+        patternTarget.save(tag, provider);
         shaft.saveToMachine(tag, provider, false);
     }
 
     @Override
     public void loadAdditional(CompoundTag tag, HolderLookup.Provider provider) {
         super.loadAdditional(tag, provider);
+        outputLocks = OutputLocks.load(tag);
+        patternTarget = RecipeTarget.load(tag, provider);
         shaft.loadFromMachine(tag, provider, false);
     }
 }

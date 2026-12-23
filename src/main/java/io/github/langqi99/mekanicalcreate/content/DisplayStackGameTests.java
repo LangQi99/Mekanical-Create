@@ -119,7 +119,8 @@ public final class DisplayStackGameTests {
         helper.succeed();
     }
 
-    @GameTest(template = "empty", timeoutTicks = 80)
+    // Clearing the global epoch cancels in-flight plans in other tests. Run reloads separately.
+    @GameTest(template = "empty", batch = "recipe_cache_reload", timeoutTicks = 80)
     public static void displayCatalogDefersMatchingAndRebuildsAfterReload(GameTestHelper helper) {
         SimulationRecipeResolver.clearCache();
         SimulationRecipeResolver.resetDiagnostics();
@@ -136,7 +137,7 @@ public final class DisplayStackGameTests {
         input.setStack(new ItemStack(Items.OAK_LOG));
         var plan = SimulationRecipeResolver.resolve(helper.getLevel(),
                 AllBlocks.MECHANICAL_CRAFTER.asStack(), ItemStack.EMPTY, List.of(input),
-                List.of(), false, new RecipeRoundRobinState());
+                List.of(), false);
         helper.assertTrue(plan.isPresent(), "lazy catalog could not resolve log crafting");
         helper.assertTrue(plan.get().itemResults().stream().anyMatch(stack ->
                         stack.is(Items.OAK_PLANKS) && stack.getCount() == 4),
@@ -158,14 +159,14 @@ public final class DisplayStackGameTests {
         SimulationRecipeResolver.clearCache();
         var reloaded = SimulationRecipeResolver.resolve(helper.getLevel(),
                 AllBlocks.MECHANICAL_CRAFTER.asStack(), ItemStack.EMPTY, List.of(input),
-                List.of(), false, new RecipeRoundRobinState());
+                List.of(), false);
         helper.assertTrue(reloaded.isPresent(), "catalog did not resolve after reload");
         helper.assertValueEqual(SimulationRecipeResolver.diagnostics().indexBuilds(),
                 warmed.indexBuilds() + 1, "reload reused a stale matching index");
         helper.succeed();
     }
 
-    @GameTest(template = "empty", timeoutTicks = 80)
+    @GameTest(template = "empty", batch = "recipe_cache_reload", timeoutTicks = 80)
     public static void sharedCatalogReadinessAndGenerationAreIsolated(GameTestHelper helper) {
         var level = helper.getLevel();
         SimulationRecipeResolver.clearCache();

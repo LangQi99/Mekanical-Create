@@ -21,6 +21,8 @@ public final class MekanicalCreatePonderPlugin implements PonderPlugin {
 
     @Override
     public void registerScenes(PonderSceneRegistrationHelper<ResourceLocation> helper) {
+        ModBlocks.MEKANICAL_FACTORY_STACK_CORE.ifPresent(core ->
+                helper.addStoryBoard(core.getId(), TEMPLATE, MekanicalFactoryPonderScene::build));
         helper.forComponents(
                         ModBlocks.FLUID_MEKANICAL_FACTORY.getId(),
                         ModBlocks.MEKANICAL_FACTORY_CASING.getId(),

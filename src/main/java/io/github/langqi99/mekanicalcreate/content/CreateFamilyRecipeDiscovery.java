@@ -183,7 +183,9 @@ public final class CreateFamilyRecipeDiscovery {
         List<ModuleCandidate> result = new ArrayList<>();
         for (Block block : BuiltInRegistries.BLOCK) {
             ResourceLocation id = BuiltInRegistries.BLOCK.getKey(block);
-            if (id.getNamespace().equals("create")
+            // Our own factories host modules. Inspecting them as modules would also
+            // load client-only Mekanism method signatures on a dedicated server.
+            if (id.getNamespace().equals("create") || id.getNamespace().equals(MekanicalCreate.MOD_ID)
                     || !familyNamespaces.contains(id.getNamespace())) {
                 continue;
             }

@@ -2,6 +2,7 @@ package io.github.langqi99.mekanicalcreate.content;
 
 import com.simibubi.create.AllBlocks;
 import io.github.langqi99.mekanicalcreate.content.SimulationRecipeResolver.ExecutionPlan;
+import io.github.langqi99.mekanicalcreate.registry.FactoryAddons;
 import io.github.langqi99.mekanicalcreate.registry.ModBlocks;
 import java.util.ArrayList;
 import java.util.List;
@@ -12,6 +13,7 @@ import mekanism.api.RelativeSide;
 import mekanism.api.Upgrade;
 import mekanism.api.energy.IEnergyContainer;
 import mekanism.api.fluid.IExtendedFluidTank;
+import mekanism.api.functions.ConstantPredicates;
 import mekanism.api.inventory.IInventorySlot;
 import mekanism.api.tier.BaseTier;
 import mekanism.common.block.attribute.Attribute;
@@ -53,22 +55,23 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.neoforge.capabilities.BlockCapability;
-import net.neoforged.neoforge.items.ItemHandlerHelper;
-import net.neoforged.neoforge.items.ItemStackHandler;
 import net.neoforged.neoforge.fluids.FluidStack;
 import net.neoforged.neoforge.fluids.FluidType;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-public class SimulationChamberBlockEntity extends TileEntityConfigurableMachine implements IBoundingBlock, KineticMachine {
+public class SimulationChamberBlockEntity extends TileEntityConfigurableMachine implements IBoundingBlock, KineticMachine, OutputLockHost {
+    private OutputLocks outputLocks = OutputLocks.NONE;
+    private RecipeTarget patternTarget = RecipeTarget.ANY;
     public static final int INPUT_COUNT = 16;
-    public static final int OUTPUT_COUNT = 4;
+    public static final int OUTPUT_COUNT = OutputLocks.COUNT;
     public static final int INPUT_FLUID_TANK_COUNT = 2;
     public static final int OUTPUT_FLUID_TANK_COUNT = 2;
     public static final int FLUID_TANK_CAPACITY = 10 * FluidType.BUCKET_VOLUME;
@@ -83,7 +86,8 @@ public class SimulationChamberBlockEntity extends TileEntityConfigurableMachine 
     private MultiTankFluidInventorySlot fluidContainerSlot;
     private OutputInventorySlot fluidContainerOutputSlot;
     private List<InputInventorySlot> inputSlots;
-    private List<OutputInventorySlot> outputSlots;
+    private List<BasicInventorySlot> outputSlots;
+    private int slotMultiplier;
     private List<IExtendedFluidTank> inputFluidTanks;
     private List<IExtendedFluidTank> outputFluidTanks;
 
@@ -94,9 +98,9 @@ public class SimulationChamberBlockEntity extends TileEntityConfigurableMachine 
     private boolean energyStarved;
     private boolean planDirty = true;
     private boolean schedulingNeeded = true;
+    private boolean consumingPlanInputs;
     private long observedRecipeEpoch = SimulationRecipeResolver.cacheEpoch();
     private final RecipeLookupThrottle lookupThrottle = new RecipeLookupThrottle();
-    private final RecipeRoundRobinState roundRobinState = new RecipeRoundRobinState();
     private final List<LaneState> lanes = new ArrayList<>();
     private final MachineShaft shaft = new MachineShaft(this);
 
@@ -222,9 +226,43 @@ public class SimulationChamberBlockEntity extends TileEntityConfigurableMachine 
         return builder.build();
     }
 
+    // The shadow inventory must use the same limits as the real machine. Otherwise
+    // shrinking an oversized stack during reservation can discard most of the copy.
+    private InputInventorySlot inputSlot(IContentsListener listener, int x, int y) {
+        if (slotMultiplier == 1) {
+            return InputInventorySlot.at(listener, x, y);
+        }
+        return new InputInventorySlot(ConstantPredicates.alwaysTrue(), ConstantPredicates.alwaysTrue(), listener, x, y) {
+            @Override
+            public int getLimit(ItemStack stack) {
+                return super.getLimit(stack) * slotMultiplier;
+            }
+        };
+    }
+
+    private BasicInventorySlot outputSlot(IContentsListener listener, int x, int y) {
+        if (slotMultiplier == 1) {
+            return OutputInventorySlot.at(listener, x, y);
+        }
+        return new BasicInventorySlot(ConstantPredicates.alwaysTrueBi(), ConstantPredicates.internalOnly(),
+                ConstantPredicates.alwaysTrue(), listener, x, y) {
+            {
+                setSlotType(ContainerSlotType.OUTPUT);
+            }
+
+            @Override
+            public int getLimit(ItemStack stack) {
+                return super.getLimit(stack) * slotMultiplier;
+            }
+        };
+    }
+
     @NotNull
     @Override
     protected IInventorySlotHolder getInitialInventory(IContentsListener listener) {
+        slotMultiplier = FactoryAddons.extended().stream()
+                .filter(factory -> getBlockHolder() == factory.block())
+                .mapToInt(FactoryAddons.Extended::slotMultiplier).findFirst().orElse(1);
         inputSlots = new ArrayList<>(INPUT_COUNT);
         outputSlots = new ArrayList<>(OUTPUT_COUNT);
 
@@ -264,11 +302,11 @@ public class SimulationChamberBlockEntity extends TileEntityConfigurableMachine 
         for (int input = 0; input < INPUT_COUNT; input++) {
             int x = 51 + (input % 4) * 18;
             int y = 24 + (input / 4) * 18;
-            inputSlots.add(builder.addSlot(InputInventorySlot.at(inputListener, x, y)));
+            inputSlots.add(builder.addSlot(inputSlot(inputListener, x, y)));
         }
         int outputX = supportsFluids() ? 246 : 154;
         for (int output = 0; output < OUTPUT_COUNT; output++) {
-            outputSlots.add(builder.addSlot(OutputInventorySlot.at(listener, outputX, 24 + output * 18)));
+            outputSlots.add(builder.addSlot(outputSlot(listener, outputX, 24 + output * 18)));
         }
         if (supportsFluids()) {
             fluidContainerSlot = builder.addSlot(new MultiTankFluidInventorySlot(
@@ -310,6 +348,17 @@ public class SimulationChamberBlockEntity extends TileEntityConfigurableMachine 
             invalidatePlan();
         }
 
+        boolean waitedForLookup = scheduleLanes(level);
+        boolean didWork = processLanes(level);
+        updateClientLaneState();
+        setActive(didWork);
+        if (didWork || activeLaneCount > 0 || waitedForLookup) {
+            markForSave();
+        }
+        return sendUpdatePacket;
+    }
+
+    private boolean scheduleLanes(Level level) {
         boolean needsReservation = planDirty || hasEmptyLane() && schedulingNeeded;
         InputReservation reservation = null;
         if (needsReservation) {
@@ -338,13 +387,7 @@ public class SimulationChamberBlockEntity extends TileEntityConfigurableMachine 
             }
         }
 
-        boolean didWork = processLanes();
-        updateClientLaneState();
-        setActive(didWork);
-        if (didWork || activeLaneCount > 0 || waitedForLookup) {
-            markForSave();
-        }
-        return sendUpdatePacket;
+        return waitedForLookup;
     }
 
     private void ensureLaneCount() {
@@ -374,7 +417,7 @@ public class SimulationChamberBlockEntity extends TileEntityConfigurableMachine 
         };
         List<BasicInventorySlot> items = new ArrayList<>(inputSlots.size());
         for (IInventorySlot inputSlot : inputSlots) {
-            BasicInventorySlot snapshot = BasicInventorySlot.at(ignored, 0, 0);
+            BasicInventorySlot snapshot = inputSlot(ignored, 0, 0);
             snapshot.setStack(inputSlot.getStack().copy());
             items.add(snapshot);
         }
@@ -411,36 +454,20 @@ public class SimulationChamberBlockEntity extends TileEntityConfigurableMachine 
             // parallel lanes claim a fifth output group in the same cycle.
             return;
         }
-        RecipeRoundRobinState queuedRoundRobin = new RecipeRoundRobinState();
-        queuedRoundRobin.restore(roundRobinState.snapshot());
-        // Existing lanes have reserved their future turns, but those turns are
-        // not committed to the persistent cursor until the operation actually
-        // consumes input and inserts output. Include the reservations only in
-        // this temporary scheduling view so newly filled lanes do not duplicate
-        // an already queued equal-priority result.
-        for (LaneState lane : lanes) {
-            if (lane.plan != null) {
-                ExecutionPlan reserved = lane.completionPlan != null
-                        ? lane.completionPlan : lane.plan;
-                reserved.advanceRoundRobin(queuedRoundRobin);
-            }
-        }
         for (LaneState lane : lanes) {
             if (lane.plan != null) {
                 continue;
             }
             ExecutionPlan plan = null;
-            if (lane.repeatEligible && lane.repeatPlan != null) {
+            if (lane.repeatPlan != null) {
                 plan = lane.repeatPlan.repeat(level, reservation.items, reservation.fluids)
                         .orElse(null);
             }
-            lane.repeatEligible = false;
             lane.repeatPlan = null;
             if (plan == null) {
                 plan = SimulationRecipeResolver.resolve(
                         level, moduleSlot.getStack(), conditionSlot.getStack(),
-                        reservation.items, reservation.fluids, supportsFluids(),
-                        queuedRoundRobin).orElse(null);
+                        reservation.items, reservation.fluids, supportsFluids(), outputLocks, patternTarget).orElse(null);
             }
             if (plan == null || !reservation.reserve(plan)) {
                 // Every later lane sees the same remaining pool, so another
@@ -448,22 +475,16 @@ public class SimulationChamberBlockEntity extends TileEntityConfigurableMachine 
                 break;
             }
             lane.start(plan, adjustedDuration(plan), adjustedEnergy(plan));
-            // Reserve the deterministic equal-priority result in the temporary
-            // scheduling view. Later lanes therefore select the next result,
-            // while the persistent cursor still waits for real completion.
-            plan.advanceRoundRobin(queuedRoundRobin);
             if (plan.isFanProcessing()) {
                 break;
             }
         }
     }
 
-    private boolean processLanes() {
-        Level level = getLevel();
-        if (level == null) {
-            return false;
-        }
-        OutputReservation outputReservation = new OutputReservation();
+    private boolean processLanes(Level level) {
+        int operationLimit = FactoryAddons.operationsPerLane(this);
+        InputReservation remaining = null;
+        FactoryOutputReservation outputReservation = outputReservation();
         List<LaneState> runnable = new ArrayList<>(lanes.size());
         long requestedEnergy = 0;
         long availableEnergy = energyContainer.getEnergy();
@@ -477,7 +498,8 @@ public class SimulationChamberBlockEntity extends TileEntityConfigurableMachine 
             // Allocate the shared energy pool in stable lane order, but do not
             // let one expensive lane prevent a later, cheaper independent lane
             // from using energy that is actually available.
-            boolean hasEnergy = lane.energyPerTick <= availableEnergy;
+            long energy = lane.energyPerTick;
+            boolean hasEnergy = energy <= availableEnergy;
             boolean finishing = lane.progress + 1 >= lane.duration;
             ExecutionPlan executionPlan = lane.completionPlan != null
                     ? lane.completionPlan : lane.plan;
@@ -486,8 +508,7 @@ public class SimulationChamberBlockEntity extends TileEntityConfigurableMachine 
                     lane.completionPlan != null)) {
                 executionPlan = SimulationRecipeResolver.resolveFanCompletion(
                         level, moduleSlot.getStack(), conditionSlot.getStack(),
-                        inputSlots, outputReservation.itemStacks(), supportsFluids(),
-                        roundRobinState).orElse(null);
+                        inputSlots, outputReservation.itemStacks(), supportsFluids(), outputLocks, patternTarget).orElse(null);
                 if (executionPlan == null) {
                     lane.clear();
                     planDirty = true;
@@ -499,13 +520,14 @@ public class SimulationChamberBlockEntity extends TileEntityConfigurableMachine 
                 lane.completionPlan = executionPlan;
             }
             if (!hasEnergy) {
-                requestedEnergy = saturatingAdd(requestedEnergy, lane.energyPerTick);
+                requestedEnergy = saturatingAdd(requestedEnergy, energy);
                 lane.status = LaneStatus.ENERGY_STARVED;
                 starved = true;
                 continue;
             }
-            if (FanProcessingPolicy.shouldReserveOutputsBeforeProgress(
-                    lane.plan.isFanProcessing(), finishing)
+            boolean stacking = operationLimit > 1 && !lane.plan.isFanProcessing();
+            if ((stacking || lane.plan.operations() > 1 || FanProcessingPolicy.shouldReserveOutputsBeforeProgress(
+                    lane.plan.isFanProcessing(), finishing))
                     && !outputReservation.reserve(
                     executionPlan.itemResults(), executionPlan.fluidResults())) {
                 lane.progress = FanProcessingPolicy.progressAfterOutputBlock(
@@ -513,13 +535,23 @@ public class SimulationChamberBlockEntity extends TileEntityConfigurableMachine 
                 lane.status = LaneStatus.OUTPUT_BLOCKED;
                 continue;
             }
-            requestedEnergy = saturatingAdd(requestedEnergy, lane.energyPerTick);
+            // Each physical lane already owns its first operation. Add copies only
+            // from unclaimed inputs, once, when the lane can actually start.
+            if (stacking && !lane.started && availableEnergy / energy >= 2) {
+                if (remaining == null) {
+                    remaining = createInputReservation();
+                    validateLaneReservations(remaining);
+                }
+                int limit = (int) Math.min(operationLimit, availableEnergy / energy);
+                lane.plan = lane.plan.stack(level, remaining.items, remaining.fluids, limit, outputReservation);
+                energy *= lane.plan.operations();
+                lane.energyPerTick = energy;
+            }
+            requestedEnergy = saturatingAdd(requestedEnergy, energy);
             lane.status = LaneStatus.RUNNING;
             runnable.add(lane);
-            availableEnergy -= lane.energyPerTick;
+            availableEnergy -= energy;
         }
-        energyContainer.setEnergyPerTick(requestedEnergy == 0
-                ? adjustedIdleEnergyUsage() : requestedEnergy);
 
         boolean didWork = false;
         for (LaneState lane : runnable) {
@@ -531,6 +563,7 @@ public class SimulationChamberBlockEntity extends TileEntityConfigurableMachine 
                 continue;
             }
             energyContainer.extract(energy, Action.EXECUTE, AutomationType.INTERNAL);
+            lane.started = true;
             lane.progress++;
             didWork = true;
             if (lane.progress < lane.duration) {
@@ -541,20 +574,27 @@ public class SimulationChamberBlockEntity extends TileEntityConfigurableMachine 
             List<? extends IExtendedFluidTank> fluids = supportsFluids()
                     ? inputFluidTanks : List.of();
             if (!completed.stillValid(inputSlots, fluids)
-                    || !canFit(completed.itemResults(), completed.fluidResults())) {
+                    || !outputReservation().canFit(completed.itemResults(), completed.fluidResults())) {
                 lane.clear();
                 planDirty = true;
                 continue;
             }
-            completed.consume(inputSlots, fluids);
-            insertResults(completed.itemResults());
-            insertFluidResults(completed.fluidResults());
-            completed.advanceRoundRobin(roundRobinState);
+            consumingPlanInputs = true;
+            try {
+                completed.consume(inputSlots, fluids);
+            } finally {
+                consumingPlanInputs = false;
+            }
+            outputLocks.insert(outputSlots, completed.itemResults());
+            if (supportsFluids()) {
+                FactoryOutputReservation.insertFluids(outputFluidTanks, completed.fluidResults());
+            }
             lane.complete(completed);
             planDirty = true;
             lookupThrottle.clear();
         }
         energyStarved = starved;
+        energyContainer.setEnergyPerTick(requestedEnergy == 0 ? adjustedIdleEnergyUsage() : requestedEnergy);
         return didWork;
     }
 
@@ -608,75 +648,9 @@ public class SimulationChamberBlockEntity extends TileEntityConfigurableMachine 
         return left + right;
     }
 
-    private void insertResults(List<ItemStack> results) {
-        for (ItemStack result : results) {
-            ItemStack remainder = StackedOutputInsertion.insert(
-                    outputSlots, result.copy(), ItemStack::isEmpty,
-                    (slot, stack) -> ItemStack.isSameItemSameComponents(
-                            slot.getStack(), stack),
-                    slot -> slot.getStack().isEmpty(),
-                    (slot, stack) -> slot.insertItem(
-                            stack, Action.EXECUTE, AutomationType.INTERNAL));
-            if (!remainder.isEmpty()) {
-                throw new IllegalStateException(
-                        "Output capacity changed after successful reservation");
-            }
-        }
-    }
-
-    private boolean canFit(List<ItemStack> results, List<FluidStack> fluidResults) {
-        ItemStackHandler simulation = new ItemStackHandler(OUTPUT_COUNT);
-        for (int slot = 0; slot < OUTPUT_COUNT; slot++) {
-            simulation.setStackInSlot(slot, outputSlots.get(slot).getStack().copy());
-        }
-        for (ItemStack result : results) {
-            if (!ItemHandlerHelper.insertItemStacked(simulation, result.copy(), false).isEmpty()) {
-                return false;
-            }
-        }
-        if (!supportsFluids()) {
-            return fluidResults.isEmpty();
-        }
-        List<FluidStack> simulated = outputFluidTanks.stream()
-                .map(tank -> tank.getFluid().copy()).collect(java.util.stream.Collectors.toCollection(ArrayList::new));
-        for (FluidStack result : fluidResults) {
-            int remaining = result.getAmount();
-            for (int index = 0; index < simulated.size() && remaining > 0; index++) {
-                FluidStack stored = simulated.get(index);
-                if (!stored.isEmpty() && FluidStack.isSameFluidSameComponents(stored, result)) {
-                    int accepted = Math.min(remaining,
-                            outputFluidTanks.get(index).getCapacity() - stored.getAmount());
-                    stored.grow(accepted);
-                    remaining -= accepted;
-                }
-            }
-            for (int index = 0; index < simulated.size() && remaining > 0; index++) {
-                if (simulated.get(index).isEmpty()) {
-                    int accepted = Math.min(remaining, outputFluidTanks.get(index).getCapacity());
-                    simulated.set(index, result.copyWithAmount(accepted));
-                    remaining -= accepted;
-                }
-            }
-            if (remaining > 0) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    private void insertFluidResults(List<FluidStack> results) {
-        if (!supportsFluids()) {
-            return;
-        }
-        for (FluidStack result : results) {
-            FluidStack remainder = result.copy();
-            for (IExtendedFluidTank tank : outputFluidTanks) {
-                remainder = tank.insert(remainder, Action.EXECUTE, AutomationType.INTERNAL);
-                if (remainder.isEmpty()) {
-                    break;
-                }
-            }
-        }
+    private FactoryOutputReservation outputReservation() {
+        return new FactoryOutputReservation(outputLocks, slotMultiplier, outputSlots,
+                supportsFluids() ? outputFluidTanks : List.of());
     }
 
     private void invalidatePlan() {
@@ -701,7 +675,9 @@ public class SimulationChamberBlockEntity extends TileEntityConfigurableMachine 
         schedulingNeeded = true;
         for (LaneState lane : lanes) {
             lane.repeatPlan = null;
-            lane.repeatEligible = false;
+            if (!consumingPlanInputs && lane.plan != null) {
+                lane.reselectAfterCompletion = true;
+            }
         }
         Level level = getLevel();
         if (level != null) {
@@ -728,6 +704,41 @@ public class SimulationChamberBlockEntity extends TileEntityConfigurableMachine 
 
     public BasicInventorySlot getConditionSlot() {
         return conditionSlot;
+    }
+
+    @Override
+    public RecipeTarget getPatternTarget() {
+        return patternTarget;
+    }
+
+    @Override
+    public void setPatternTarget(RecipeTarget target) {
+        if (!patternTarget.equals(target)) {
+            patternTarget = target;
+            lookupThrottle.clear();
+            invalidatePlan();
+        }
+    }
+
+    @Override
+    public OutputLocks getOutputLocks() {
+        return outputLocks;
+    }
+
+    @Override
+    public void setOutputLocks(OutputLocks locks) {
+        if (!outputLocks.equals(locks)) {
+            outputLocks = locks;
+            if (!isRemote()) {
+                lookupThrottle.clear();
+                invalidatePlan();
+            }
+        }
+    }
+
+    @Override
+    public List<BasicInventorySlot> getOutputSlots() {
+        return List.copyOf(outputSlots);
     }
 
     public List<InputInventorySlot> getInputSlots() {
@@ -765,6 +776,11 @@ public class SimulationChamberBlockEntity extends TileEntityConfigurableMachine 
     }
 
     public int getParallelProcessCount() {
+        for (FactoryAddons.Extended factory : FactoryAddons.extended()) {
+            if (getBlockHolder() == factory.block()) {
+                return factory.processes();
+            }
+        }
         return processCountFor(Attribute.getTier(getBlockHolder(), FactoryTier.class));
     }
 
@@ -791,6 +807,7 @@ public class SimulationChamberBlockEntity extends TileEntityConfigurableMachine 
     @Override
     public void addContainerTrackers(MekanismContainer container) {
         super.addContainerTrackers(container);
+        trackOutputLocks(container);
         container.track(SyncableInt.create(() -> progress, value -> progress = value));
         container.track(SyncableInt.create(() -> duration, value -> duration = value));
         container.track(SyncableInt.create(() -> activeLaneCount, value -> activeLaneCount = value));
@@ -798,6 +815,11 @@ public class SimulationChamberBlockEntity extends TileEntityConfigurableMachine 
         container.track(SyncableBoolean.create(() -> energyStarved, value -> energyStarved = value));
         container.track(SyncableLong.create(energyContainer::getEnergyPerTick,
                 energyContainer::setEnergyPerTick));
+    }
+
+    @Override
+    public List<Component> getInfo(Upgrade upgrade) {
+        return FactoryAddons.upgradeInfo(this, upgrade, super.getInfo(upgrade));
     }
 
     @Override
@@ -817,7 +839,15 @@ public class SimulationChamberBlockEntity extends TileEntityConfigurableMachine 
                         (int) Math.floor(lane.progress * (double) newDuration / oldDuration));
                 lane.duration = newDuration;
             }
-            lane.energyPerTick = adjustedEnergy(lane.plan);
+            long unitCost = adjustedEnergy(lane.plan);
+            if (lane.plan.operations() > 1 && unitCost > energyContainer.getMaxEnergy() / lane.plan.operations()) {
+                // If energy upgrades were removed, the previous batch may no longer fit the buffer.
+                lane.clear();
+                planDirty = true;
+                schedulingNeeded = true;
+            } else {
+                lane.energyPerTick = unitCost * lane.plan.operations();
+            }
         }
         updateClientLaneState();
     }
@@ -879,16 +909,18 @@ public class SimulationChamberBlockEntity extends TileEntityConfigurableMachine 
     @Override
     public void saveAdditional(CompoundTag tag, HolderLookup.Provider provider) {
         super.saveAdditional(tag, provider);
+        outputLocks.save(tag);
+        patternTarget.save(tag, provider);
         tag.putInt("Progress", progress);
         tag.putInt("Duration", duration);
-        RecipeRoundRobinNbt.write(tag, roundRobinState);
         shaft.saveToMachine(tag, provider, false);
     }
 
     @Override
     public void loadAdditional(CompoundTag tag, HolderLookup.Provider provider) {
         super.loadAdditional(tag, provider);
-        RecipeRoundRobinNbt.read(tag, roundRobinState);
+        outputLocks = OutputLocks.load(tag);
+        patternTarget = RecipeTarget.load(tag, provider);
         shaft.loadFromMachine(tag, provider, false);
         // Active plans are deliberately ephemeral. Re-resolve after a reload so a
         // datapack recipe change can never finish an old operation.
@@ -922,7 +954,7 @@ public class SimulationChamberBlockEntity extends TileEntityConfigurableMachine 
             storedFluids.addAll(outputFluidTanks);
         }
         return new SimulationChamberUpgradeData(provider, redstone, getControlType(), energyContainer,
-                new int[]{progress}, energySlot, storedInputs, storedOutputs, storedFluids, getComponents());
+                new int[]{progress}, energySlot, storedInputs, storedOutputs, storedFluids, getComponents(), outputLocks, patternTarget);
     }
 
     @Override
@@ -935,6 +967,8 @@ public class SimulationChamberBlockEntity extends TileEntityConfigurableMachine 
             super.parseUpgradeData(provider, upgradeData);
             return;
         }
+        outputLocks = data.outputLocks;
+        patternTarget = data.patternTarget;
         restoreCommonUpgradeData(provider, data);
         if (supportsFluids()) {
             fluidContainerSlot.deserializeNBT(provider, data.inputSlotData.get(INPUT_COUNT + 2));
@@ -955,7 +989,6 @@ public class SimulationChamberBlockEntity extends TileEntityConfigurableMachine 
     private void restoreCommonUpgradeData(HolderLookup.Provider provider, SimulationChamberUpgradeData data) {
         redstone = data.redstone;
         setControlType(data.controlType);
-        energyContainer.setEnergy(data.storedEnergy);
         energySlot.deserializeNBT(provider, data.energySlotData);
         moduleSlot.deserializeNBT(provider, data.inputSlotData.get(0));
         conditionSlot.deserializeNBT(provider, data.inputSlotData.get(1));
@@ -968,6 +1001,8 @@ public class SimulationChamberBlockEntity extends TileEntityConfigurableMachine 
         for (ITileComponent component : getComponents()) {
             component.read(data.components, provider);
         }
+        // setEnergy clamps to the current capacity. Restore energy upgrades first.
+        energyContainer.setEnergy(data.storedEnergy);
         progress = 0;
         duration = DEFAULT_DURATION;
         lanes.clear();
@@ -991,76 +1026,6 @@ public class SimulationChamberBlockEntity extends TileEntityConfigurableMachine 
         }
     }
 
-    /**
-     * Simulates all lanes that can finish during this tick. A failed lane does
-     * not mutate the reservation, so a later lane producing a different item
-     * can still finish instead of being stalled behind it.
-     */
-    private final class OutputReservation {
-        private ItemStackHandler items;
-        private List<FluidStack> fluids;
-
-        private OutputReservation() {
-            items = new ItemStackHandler(OUTPUT_COUNT);
-            for (int slot = 0; slot < OUTPUT_COUNT; slot++) {
-                items.setStackInSlot(slot, outputSlots.get(slot).getStack().copy());
-            }
-            fluids = supportsFluids() ? outputFluidTanks.stream()
-                    .map(tank -> tank.getFluid().copy())
-                    .collect(java.util.stream.Collectors.toCollection(ArrayList::new))
-                    : List.of();
-        }
-
-        private boolean reserve(List<ItemStack> itemResults, List<FluidStack> fluidResults) {
-            ItemStackHandler itemCopy = new ItemStackHandler(OUTPUT_COUNT);
-            for (int slot = 0; slot < OUTPUT_COUNT; slot++) {
-                itemCopy.setStackInSlot(slot, items.getStackInSlot(slot).copy());
-            }
-            for (ItemStack result : itemResults) {
-                if (!ItemHandlerHelper.insertItemStacked(itemCopy, result.copy(), false).isEmpty()) {
-                    return false;
-                }
-            }
-            if (!supportsFluids() && !fluidResults.isEmpty()) {
-                return false;
-            }
-            List<FluidStack> fluidCopy = fluids.stream().map(FluidStack::copy)
-                    .collect(java.util.stream.Collectors.toCollection(ArrayList::new));
-            for (FluidStack result : fluidResults) {
-                int remaining = result.getAmount();
-                for (int index = 0; index < fluidCopy.size() && remaining > 0; index++) {
-                    FluidStack stored = fluidCopy.get(index);
-                    if (!stored.isEmpty() && FluidStack.isSameFluidSameComponents(stored, result)) {
-                        int accepted = Math.min(remaining,
-                                outputFluidTanks.get(index).getCapacity() - stored.getAmount());
-                        stored.grow(accepted);
-                        remaining -= accepted;
-                    }
-                }
-                for (int index = 0; index < fluidCopy.size() && remaining > 0; index++) {
-                    if (fluidCopy.get(index).isEmpty()) {
-                        int accepted = Math.min(remaining,
-                                outputFluidTanks.get(index).getCapacity());
-                        fluidCopy.set(index, result.copyWithAmount(accepted));
-                        remaining -= accepted;
-                    }
-                }
-                if (remaining > 0) {
-                    return false;
-                }
-            }
-            items = itemCopy;
-            fluids = fluidCopy;
-            return true;
-        }
-
-        private List<ItemStack> itemStacks() {
-            return java.util.stream.IntStream.range(0, OUTPUT_COUNT)
-                    .mapToObj(slot -> items.getStackInSlot(slot).copy())
-                    .toList();
-        }
-    }
-
     private enum LaneStatus {
         IDLE,
         RUNNING,
@@ -1075,7 +1040,10 @@ public class SimulationChamberBlockEntity extends TileEntityConfigurableMachine 
         private ExecutionPlan repeatPlan;
         @Nullable
         private ExecutionPlan completionPlan;
-        private boolean repeatEligible;
+        private boolean reselectAfterCompletion;
+        // Speed changes can round positive progress down to zero. Only a new
+        // operation may reserve a batch and multiply the per-operation cost.
+        private boolean started;
         private int progress;
         private int duration = DEFAULT_DURATION;
         private long energyPerTick = BASE_ENERGY_USAGE;
@@ -1084,6 +1052,7 @@ public class SimulationChamberBlockEntity extends TileEntityConfigurableMachine 
         private void start(ExecutionPlan plan, int duration, long energyPerTick) {
             this.plan = plan;
             this.completionPlan = null;
+            this.started = false;
             this.progress = 0;
             this.duration = duration;
             this.energyPerTick = energyPerTick;
@@ -1091,20 +1060,19 @@ public class SimulationChamberBlockEntity extends TileEntityConfigurableMachine 
         }
 
         private void complete(ExecutionPlan completed) {
+            repeatPlan = reselectAfterCompletion ? null : completed;
             clearActive();
-            repeatPlan = completed;
-            repeatEligible = true;
         }
 
         private void clear() {
             clearActive();
             repeatPlan = null;
-            repeatEligible = false;
         }
 
         private void clearActive() {
             plan = null;
             completionPlan = null;
+            reselectAfterCompletion = false;
             progress = 0;
             duration = DEFAULT_DURATION;
             energyPerTick = BASE_ENERGY_USAGE;

@@ -22,6 +22,7 @@ public final class MekanicalFactoryValidator extends CuboidStructureValidator<Me
     private BlockPos controllerPos;
     private boolean foundPort;
     private int speedCores;
+    private int stackCores;
     private int energyCores;
     private int fluidCores;
     private int catalystCores;
@@ -54,6 +55,11 @@ public final class MekanicalFactoryValidator extends CuboidStructureValidator<Me
         }
         if (state.is(ModBlocks.MEKANICAL_FACTORY_SPEED_CORE.get())) {
             speedCores++;
+            return true;
+        }
+        if (ModBlocks.MEKANICAL_FACTORY_STACK_CORE.isPresent()
+                && state.is(ModBlocks.MEKANICAL_FACTORY_STACK_CORE.get().get())) {
+            stackCores++;
             return true;
         }
         if (state.is(ModBlocks.MEKANICAL_FACTORY_ENERGY_CORE.get())) {
@@ -100,10 +106,10 @@ public final class MekanicalFactoryValidator extends CuboidStructureValidator<Me
                     "multiblock.mekanicalcreate.invalid.no_port"));
         }
         // Speed and energy cores have no artificial effect cap; the structure's
-        // interior is their natural limit. Fluid and catalyst cores remain
+        // interior is their natural limit. Stack, fluid and catalyst cores remain
         // effect-capped, but extra copies are still valid internal blocks.
         data.setControllerPos(controllerPos);
-        data.setUpgradeCoreCounts(speedCores, energyCores, fluidCores, catalystCores);
+        data.setUpgradeCoreCounts(speedCores, energyCores, fluidCores, catalystCores, stackCores);
         return FormationResult.SUCCESS;
     }
 }

@@ -28,14 +28,12 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.neoforged.neoforge.fluids.FluidStack;
 import net.neoforged.neoforge.fluids.FluidType;
-import net.neoforged.neoforge.items.ItemHandlerHelper;
-import net.neoforged.neoforge.items.ItemStackHandler;
 import org.jetbrains.annotations.Nullable;
 
 /** Shared processing inventory for a formed variable-size fluid factory. */
 public final class MekanicalFactoryMultiblockData extends MultiblockData {
     public static final int INPUT_COUNT = 16;
-    public static final int OUTPUT_COUNT = 4;
+    public static final int OUTPUT_COUNT = OutputLocks.COUNT;
     public static final int MAX_FLUID_CORES = 2;
     public static final int MAX_FLUID_TANK_COUNT = 3;
     public static final int MAX_CATALYST_CORES = 3;
@@ -94,8 +92,13 @@ public final class MekanicalFactoryMultiblockData extends MultiblockData {
     private boolean parallelProgressPulse;
     @ContainerSync
     private int speedCoreCount;
+    @ContainerSync
+    private int stackCoreCount;
+    private long lastBatchEnergy;
     @Nullable
     private BlockPos controllerPos;
+    private OutputLocks outputLocks = OutputLocks.NONE;
+    private RecipeTarget patternTarget = RecipeTarget.ANY;
     @ContainerSync
     private int energyCoreCount;
     @ContainerSync
@@ -106,8 +109,7 @@ public final class MekanicalFactoryMultiblockData extends MultiblockData {
     private boolean planDirty = true;
     private long observedRecipeEpoch = SimulationRecipeResolver.cacheEpoch();
     private final RecipeLookupThrottle lookupThrottle = new RecipeLookupThrottle();
-    private final RecipeRoundRobinState fallbackRoundRobinState = new RecipeRoundRobinState();
-    private boolean repeatEligible;
+    private boolean inputsChangedDuringOperation;
     // Fixed-point work already paid for on the currently selected operation.
     // Unlike a rounded integer duration, this preserves speed between ticks.
     private long workProgress;
@@ -234,9 +236,19 @@ public final class MekanicalFactoryMultiblockData extends MultiblockData {
         energySlot.fillContainerOrConvert();
         fluidContainerSlot.handleContainer(fluidContainerOutputSlot);
 
-        MachineShaft shaft = controllerShaft(level);
-        if (shaft != null) {
-            shaft.charge(energyContainer);
+        if (controllerPos != null) {
+            if (!level.isLoaded(controllerPos)
+                    || !(level.getBlockEntity(controllerPos) instanceof MekanicalFactoryControllerBlockEntity controller)) {
+                return setIdle(needsPacket);
+            }
+            // The controller retains filters through unforming and rebuilding the multiblock.
+            if (!outputLocks.equals(controller.getOutputLocks()) || !patternTarget.equals(controller.getPatternTarget())) {
+                patternTarget = controller.getPatternTarget();
+                outputLocks = controller.getOutputLocks();
+                invalidatePlan();
+                lookupThrottle.clear();
+            }
+            controller.shaft().charge(energyContainer);
         }
         if (!prepareWork(level)) {
             return setIdle(needsPacket);
@@ -275,17 +287,16 @@ public final class MekanicalFactoryMultiblockData extends MultiblockData {
                 }
                 return false;
             }
-            if (repeatEligible && repeatPlan != null) {
+            if (repeatPlan != null) {
                 activePlan = repeatPlan.repeat(level, inputSlots, activeInputFluidTanks())
                         .orElse(null);
             }
-            repeatEligible = false;
             repeatPlan = null;
             if (activePlan == null) {
                 activePlan = SimulationRecipeResolver.resolve(level, activeCatalystSlots(),
-                        inputSlots, activeInputFluidTanks(), true,
-                        roundRobinState()).orElse(null);
+                        inputSlots, activeInputFluidTanks(), true, outputLocks, patternTarget).orElse(null);
             }
+            inputsChangedDuringOperation = false;
             planDirty = false;
             lookupThrottle.resolved();
             if (activePlan == null) {
@@ -306,6 +317,7 @@ public final class MekanicalFactoryMultiblockData extends MultiblockData {
      */
     private boolean tickWorkBudgetPlan(Level level, boolean needsPacket) {
         long availableWork = FactorySpeedSchedule.workPerTick(speedCoreCount);
+        lastBatchEnergy = 0;
         long accumulatedWork = workProgress;
         workProgress = 0;
 
@@ -325,7 +337,17 @@ public final class MekanicalFactoryMultiblockData extends MultiblockData {
                 workProgress = accumulatedWork;
                 break;
             }
-            long baseEnergy = Math.max(1, timingPlan.energyPerTick());
+            long unitCost = Math.max(1, timingPlan.energyPerTick());
+            if (stackCoreCount > 0 && accumulatedWork == 0 && !timingPlan.isFanProcessing()) {
+                int limit = FactorySpeedSchedule.batchLimit(stackCoreCount, energyContainer.getEnergy(), unitCost);
+                if (limit > 1) {
+                    timingPlan = startBatch(level, timingPlan, limit);
+                    activePlan = timingPlan;
+                }
+            }
+            // Pay for every copy on each simulated processing tick. Insufficient
+            // power slows this batch without discarding or multiplying paid work.
+            long baseEnergy = unitCost * timingPlan.operations();
             long affordableWork = Math.min(wantedWork,
                     (energyContainer.getEnergy() / baseEnergy) * 4L);
             if (affordableWork == 0) {
@@ -340,8 +362,7 @@ public final class MekanicalFactoryMultiblockData extends MultiblockData {
                     timingPlan.isFanProcessing(), finishing,
                     fanCompletionPlan != null)) {
                 plan = SimulationRecipeResolver.resolveFanCompletion(
-                        level, activeCatalystSlots(), inputSlots, outputContents(), true,
-                        roundRobinState()).orElse(null);
+                        level, activeCatalystSlots(), inputSlots, outputContents(), true, outputLocks, patternTarget).orElse(null);
                 if (plan == null) {
                     invalidatePlan();
                     break;
@@ -352,7 +373,7 @@ public final class MekanicalFactoryMultiblockData extends MultiblockData {
                 invalidatePlan();
                 break;
             }
-            if (!canFit(plan.itemResults(), plan.fluidResults())) {
+            if (!outputReservation().canFit(plan.itemResults(), plan.fluidResults())) {
                 // A blocked fan batch retries from the beginning; ordinary
                 // recipes retain paid partial progress, but not unused speed.
                 workProgress = timingPlan.isFanProcessing() ? 0 : accumulatedWork;
@@ -362,8 +383,8 @@ public final class MekanicalFactoryMultiblockData extends MultiblockData {
 
             long energyCost = FactorySpeedSchedule.operationEnergy(
                     baseEnergy, affordableWork / 4L);
-            energyContainer.extract(energyCost, Action.EXECUTE,
-                    AutomationType.INTERNAL);
+            energyContainer.extract(energyCost, Action.EXECUTE, AutomationType.INTERNAL);
+            lastBatchEnergy += energyCost;
             didWork = true;
             availableWork -= affordableWork;
             accumulatedWork += affordableWork;
@@ -374,27 +395,26 @@ public final class MekanicalFactoryMultiblockData extends MultiblockData {
                 break;
             }
 
+            boolean reselect = inputsChangedDuringOperation;
             plan.consume(inputSlots, activeInputFluidTanks());
-            insertResults(plan.itemResults());
-            insertFluidResults(plan.fluidResults());
-            advanceRoundRobin(plan);
+            outputLocks.insert(outputSlots, plan.itemResults());
+            FactoryOutputReservation.insertFluids(activeOutputFluidTanks(), plan.fluidResults());
             completedAny = true;
             operations++;
             accumulatedWork = 0;
             fanCompletionPlan = null;
 
-            ExecutionPlan nextPlan = plan.repeat(level, inputSlots,
+            ExecutionPlan nextPlan = reselect ? null : plan.repeat(level, inputSlots,
                     activeInputFluidTanks()).orElse(null);
             if (nextPlan == null) {
                 nextPlan = SimulationRecipeResolver.resolve(level, activeCatalystSlots(),
-                        inputSlots, activeInputFluidTanks(), true,
-                        roundRobinState()).orElse(null);
+                        inputSlots, activeInputFluidTanks(), true, outputLocks, patternTarget).orElse(null);
             }
             activePlan = nextPlan;
+            inputsChangedDuringOperation = false;
             progress = 0;
             planDirty = nextPlan == null;
             repeatPlan = nextPlan == null ? plan : null;
-            repeatEligible = nextPlan == null;
             duration = nextPlan == null
                     ? DEFAULT_DURATION : Math.max(1, nextPlan.duration());
             // Internal consumption notifies the input listener. The plan above
@@ -448,7 +468,7 @@ public final class MekanicalFactoryMultiblockData extends MultiblockData {
         activePlan = null;
         fanCompletionPlan = null;
         repeatPlan = null;
-        repeatEligible = false;
+        inputsChangedDuringOperation = false;
         planDirty = true;
         progress = 0;
         duration = DEFAULT_DURATION;
@@ -458,80 +478,39 @@ public final class MekanicalFactoryMultiblockData extends MultiblockData {
 
     private void onInputsChanged() {
         planDirty = true;
+        inputsChangedDuringOperation = activePlan != null;
         repeatPlan = null;
-        repeatEligible = false;
         Level level = getLevel();
         if (level != null) {
             lookupThrottle.inputChanged(level.getGameTime());
         }
     }
 
-    private void insertResults(List<ItemStack> results) {
-        for (ItemStack result : results) {
-            ItemStack remainder = StackedOutputInsertion.insert(
-                    outputSlots, result.copy(), ItemStack::isEmpty,
-                    (slot, stack) -> ItemStack.isSameItemSameComponents(
-                            slot.getStack(), stack),
-                    slot -> slot.getStack().isEmpty(),
-                    (slot, stack) -> slot.insertItem(
-                            stack, Action.EXECUTE, AutomationType.INTERNAL));
-            if (!remainder.isEmpty()) {
-                throw new IllegalStateException(
-                        "Output capacity changed after successful reservation");
-            }
-        }
+    private FactoryOutputReservation outputReservation() {
+        return new FactoryOutputReservation(outputLocks, 1, outputSlots, activeOutputFluidTanks());
     }
 
-    private void insertFluidResults(List<FluidStack> results) {
-        for (FluidStack result : results) {
-            FluidStack remainder = result.copy();
-            for (IExtendedFluidTank tank : activeOutputFluidTanks()) {
-                remainder = tank.insert(remainder, Action.EXECUTE, AutomationType.INTERNAL);
-                if (remainder.isEmpty()) {
-                    break;
-                }
-            }
+    // The chosen plan already owns the first roll. Only reserve further copies
+    // of that same recipe, including fluid inputs, empty containers and byproducts.
+    private ExecutionPlan startBatch(Level level, ExecutionPlan first, int limit) {
+        FactoryOutputReservation outputs = outputReservation();
+        if (!outputs.reserve(first.itemResults(), first.fluidResults())) {
+            return first;
         }
-    }
-
-    private boolean canFit(List<ItemStack> results, List<FluidStack> fluidResults) {
-        ItemStackHandler itemSimulation = new ItemStackHandler(OUTPUT_COUNT);
-        for (int slot = 0; slot < OUTPUT_COUNT; slot++) {
-            itemSimulation.setStackInSlot(slot, outputSlots.get(slot).getStack().copy());
+        List<BasicInventorySlot> items = new ArrayList<>(inputSlots.size());
+        for (IInventorySlot slot : inputSlots) {
+            BasicInventorySlot copy = BasicInventorySlot.at(null, 0, 0);
+            copy.setStack(slot.getStack().copy());
+            items.add(copy);
         }
-        for (ItemStack result : results) {
-            if (!ItemHandlerHelper.insertItemStacked(itemSimulation, result.copy(), false).isEmpty()) {
-                return false;
-            }
+        List<IExtendedFluidTank> fluids = new ArrayList<>(getFluidTankCount());
+        for (IExtendedFluidTank tank : activeInputFluidTanks()) {
+            BasicFluidTank copy = BasicFluidTank.input(tank.getCapacity(), fluid -> true, null);
+            copy.setStackUnchecked(tank.getFluid().copy());
+            fluids.add(copy);
         }
-
-        List<IExtendedFluidTank> activeOutputTanks = activeOutputFluidTanks();
-        List<FluidStack> fluidSimulation = activeOutputTanks.stream()
-                .map(tank -> tank.getFluid().copy())
-                .collect(java.util.stream.Collectors.toCollection(ArrayList::new));
-        for (FluidStack result : fluidResults) {
-            int remaining = result.getAmount();
-            for (int index = 0; index < fluidSimulation.size() && remaining > 0; index++) {
-                FluidStack stored = fluidSimulation.get(index);
-                if (!stored.isEmpty() && FluidStack.isSameFluidSameComponents(stored, result)) {
-                    int accepted = Math.min(remaining,
-                            activeOutputTanks.get(index).getCapacity() - stored.getAmount());
-                    stored.grow(accepted);
-                    remaining -= accepted;
-                }
-            }
-            for (int index = 0; index < fluidSimulation.size() && remaining > 0; index++) {
-                if (fluidSimulation.get(index).isEmpty()) {
-                    int accepted = Math.min(remaining, activeOutputTanks.get(index).getCapacity());
-                    fluidSimulation.set(index, result.copyWithAmount(accepted));
-                    remaining -= accepted;
-                }
-            }
-            if (remaining > 0) {
-                return false;
-            }
-        }
-        return true;
+        first.consume(items, fluids);
+        return first.stack(level, items, fluids, limit, outputs);
     }
 
     private List<ItemStack> outputContents() {
@@ -558,6 +537,9 @@ public final class MekanicalFactoryMultiblockData extends MultiblockData {
         if (isRemote()) {
             return clientEnergyPerTick;
         }
+        if (stackCoreCount > 0) {
+            return active ? lastBatchEnergy : 0;
+        }
         long base = activePlan == null
                 ? BASE_ENERGY_PER_TICK
                 : activePlan.energyPerTick();
@@ -566,15 +548,6 @@ public final class MekanicalFactoryMultiblockData extends MultiblockData {
 
     void setControllerPos(BlockPos controllerPos) {
         this.controllerPos = controllerPos;
-    }
-
-    @Nullable
-    private MachineShaft controllerShaft(Level level) {
-        if (controllerPos != null && level.isLoaded(controllerPos)
-                && level.getBlockEntity(controllerPos) instanceof MekanicalFactoryControllerBlockEntity controller) {
-            return controller.shaft();
-        }
-        return null;
     }
 
     public List<InputInventorySlot> getInputSlots() {
@@ -634,6 +607,10 @@ public final class MekanicalFactoryMultiblockData extends MultiblockData {
                 speedCoreCount, Integer.MAX_VALUE);
     }
 
+    public int getStackCoreCount() {
+        return stackCoreCount;
+    }
+
     public int getEnergyCoreCount() {
         return getClientStructureCoreCount(ModBlocks.MEKANICAL_FACTORY_ENERGY_CORE.get(),
                 energyCoreCount, Integer.MAX_VALUE);
@@ -682,7 +659,8 @@ public final class MekanicalFactoryMultiblockData extends MultiblockData {
     }
 
     void setUpgradeCoreCounts(int speedCores, int energyCores, int fluidCores,
-                              int catalystCores) {
+                              int catalystCores, int stackCores) {
+        stackCoreCount = Math.clamp(stackCores, 0, FactorySpeedSchedule.MAX_STACK_CORES);
         int newSpeedCoreCount = Math.max(0, speedCores);
         // Work already spent on an in-flight recipe remains valid when the
         // structure changes speed; only future ticks use the new core count.
@@ -714,36 +692,6 @@ public final class MekanicalFactoryMultiblockData extends MultiblockData {
 
     private List<BasicInventorySlot> activeCatalystSlots() {
         return catalystSlots.subList(0, getCatalystSlotCount());
-    }
-
-    private RecipeRoundRobinState roundRobinState() {
-        MekanicalFactoryControllerBlockEntity controller = roundRobinController();
-        return controller == null
-                ? fallbackRoundRobinState : controller.getRecipeRoundRobinState();
-    }
-
-    private void advanceRoundRobin(ExecutionPlan plan) {
-        MekanicalFactoryControllerBlockEntity controller = roundRobinController();
-        RecipeRoundRobinState state = controller == null
-                ? fallbackRoundRobinState : controller.getRecipeRoundRobinState();
-        plan.advanceRoundRobin(state);
-        if (controller != null) {
-            controller.roundRobinChanged();
-        }
-    }
-
-    @Nullable
-    private MekanicalFactoryControllerBlockEntity roundRobinController() {
-        Level level = getLevel();
-        if (level != null) {
-            for (BlockPos location : locations) {
-                if (level.getBlockEntity(location)
-                        instanceof MekanicalFactoryControllerBlockEntity controller) {
-                    return controller;
-                }
-            }
-        }
-        return null;
     }
 
     private static final class DynamicOutputInventorySlot extends BasicInventorySlot {
