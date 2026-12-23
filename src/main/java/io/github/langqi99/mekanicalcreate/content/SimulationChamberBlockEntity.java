@@ -221,7 +221,7 @@ public class SimulationChamberBlockEntity extends TileEntityConfigurableMachine 
         }
         for (int tank = 0; tank < OUTPUT_FLUID_TANK_COUNT; tank++) {
             outputFluidTanks.add(builder.addTank(BasicFluidTank.output(
-                    FLUID_TANK_CAPACITY, listener)));
+                    FLUID_TANK_CAPACITY, outputListener(listener))));
         }
         return builder.build();
     }
@@ -306,7 +306,7 @@ public class SimulationChamberBlockEntity extends TileEntityConfigurableMachine 
         }
         int outputX = supportsFluids() ? 246 : 154;
         for (int output = 0; output < OUTPUT_COUNT; output++) {
-            outputSlots.add(builder.addSlot(outputSlot(listener, outputX, 24 + output * 18)));
+            outputSlots.add(builder.addSlot(outputSlot(outputListener(listener), outputX, 24 + output * 18)));
         }
         if (supportsFluids()) {
             fluidContainerSlot = builder.addSlot(new MultiTankFluidInventorySlot(
@@ -447,6 +447,15 @@ public class SimulationChamberBlockEntity extends TileEntityConfigurableMachine 
         }
     }
 
+    private IContentsListener outputListener(IContentsListener listener) {
+        return () -> {
+            listener.onContentsChanged();
+            if (outputLocks != null && outputLocks.enabled()) {
+                schedulingNeeded = true;
+            }
+        };
+    }
+
     private void fillEmptyLanes(Level level, InputReservation reservation) {
         if (isFanModuleInstalled() && lanes.stream()
                 .anyMatch(lane -> lane.plan != null && lane.plan.isFanProcessing())) {
@@ -454,12 +463,22 @@ public class SimulationChamberBlockEntity extends TileEntityConfigurableMachine 
             // parallel lanes claim a fifth output group in the same cycle.
             return;
         }
+        // Capacity belongs to the whole factory. Earlier lanes claim space first.
+        FactoryOutputReservation space = outputLocks.enabled() ? outputReservation() : null;
+        if (space != null) {
+            for (LaneState lane : lanes) {
+                ExecutionPlan pending = lane.completionPlan != null ? lane.completionPlan : lane.plan;
+                if (pending != null) {
+                    space.reserve(pending.itemResults(), pending.fluidResults());
+                }
+            }
+        }
         for (LaneState lane : lanes) {
             if (lane.plan != null) {
                 continue;
             }
             ExecutionPlan plan = null;
-            if (lane.repeatPlan != null) {
+            if (space == null && lane.repeatPlan != null) {
                 plan = lane.repeatPlan.repeat(level, reservation.items, reservation.fluids)
                         .orElse(null);
             }
@@ -467,12 +486,15 @@ public class SimulationChamberBlockEntity extends TileEntityConfigurableMachine 
             if (plan == null) {
                 plan = SimulationRecipeResolver.resolve(
                         level, moduleSlot.getStack(), conditionSlot.getStack(),
-                        reservation.items, reservation.fluids, supportsFluids(), outputLocks, patternTarget).orElse(null);
+                        reservation.items, reservation.fluids, supportsFluids(), outputLocks, patternTarget, space).orElse(null);
             }
             if (plan == null || !reservation.reserve(plan)) {
                 // Every later lane sees the same remaining pool, so another
                 // full resolver pass cannot discover additional work.
                 break;
+            }
+            if (space != null) {
+                space.reserve(plan.itemResults(), plan.fluidResults());
             }
             lane.start(plan, adjustedDuration(plan), adjustedEnergy(plan));
             if (plan.isFanProcessing()) {

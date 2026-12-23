@@ -36,6 +36,10 @@ final class FanOutputCapacity {
                 (slot, key) -> !locks.enabled() || locks.accepts(slot, key.exemplar.getItem()));
     }
 
+    boolean canFit(List<ItemStack> results) {
+        return contents.copy().tryReserve(results.stream().map(this::describe).toList());
+    }
+
     StackedOutputCapacity.Admission<List<ItemStack>> admit(
             List<ItemStack> possibleResults,
             Supplier<List<ItemStack>> roller,

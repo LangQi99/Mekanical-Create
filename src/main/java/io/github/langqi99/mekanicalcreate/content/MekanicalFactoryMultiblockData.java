@@ -133,13 +133,19 @@ public final class MekanicalFactoryMultiblockData extends MultiblockData {
             onInputsChanged();
         };
 
+        IContentsListener outputListener = () -> {
+            onContentsChanged();
+            if (outputLocks.enabled() && activePlan == null) {
+                planDirty = true;
+            }
+        };
         energyContainers.add(energyContainer = new FactoryEnergyContainer());
         inputFluidTanks.add(inputFluidTank0 = new FactoryFluidTank(false, inputListener));
         inputFluidTanks.add(inputFluidTank1 = new FactoryFluidTank(false, inputListener));
         inputFluidTanks.add(inputFluidTank2 = new FactoryFluidTank(false, inputListener));
-        outputFluidTanks.add(outputFluidTank0 = new FactoryFluidTank(true, this));
-        outputFluidTanks.add(outputFluidTank1 = new FactoryFluidTank(true, this));
-        outputFluidTanks.add(outputFluidTank2 = new FactoryFluidTank(true, this));
+        outputFluidTanks.add(outputFluidTank0 = new FactoryFluidTank(true, outputListener));
+        outputFluidTanks.add(outputFluidTank1 = new FactoryFluidTank(true, outputListener));
+        outputFluidTanks.add(outputFluidTank2 = new FactoryFluidTank(true, outputListener));
         // Keep the first four cache indices compatible with the earlier two-tank
         // factory layout: input 0, input 1, output 0, output 1. The newly added
         // third input/output channels are appended afterwards.
@@ -199,7 +205,7 @@ public final class MekanicalFactoryMultiblockData extends MultiblockData {
         }
         for (int output = 0; output < OUTPUT_COUNT; output++) {
             int outputIndex = output;
-            BasicInventorySlot slot = new DynamicOutputInventorySlot(this,
+            BasicInventorySlot slot = new DynamicOutputInventorySlot(outputListener,
                     () -> MekanicalFactoryGuiLayout.outputSlotX(
                             getFluidTankCount(), getCatalystSlotCount(), outputIndex),
                     () -> MekanicalFactoryGuiLayout.outputSlotY(outputIndex));
@@ -248,7 +254,6 @@ public final class MekanicalFactoryMultiblockData extends MultiblockData {
                 invalidatePlan();
                 lookupThrottle.clear();
             }
-            controller.shaft().charge(energyContainer);
         }
         if (!prepareWork(level)) {
             return setIdle(needsPacket);
@@ -287,14 +292,15 @@ public final class MekanicalFactoryMultiblockData extends MultiblockData {
                 }
                 return false;
             }
-            if (repeatPlan != null) {
+            if (!outputLocks.enabled() && repeatPlan != null) {
                 activePlan = repeatPlan.repeat(level, inputSlots, activeInputFluidTanks())
                         .orElse(null);
             }
             repeatPlan = null;
             if (activePlan == null) {
                 activePlan = SimulationRecipeResolver.resolve(level, activeCatalystSlots(),
-                        inputSlots, activeInputFluidTanks(), true, outputLocks, patternTarget).orElse(null);
+                        inputSlots, activeInputFluidTanks(), true, outputLocks, patternTarget,
+                        outputLocks.enabled() ? outputReservation() : null).orElse(null);
             }
             inputsChangedDuringOperation = false;
             planDirty = false;
@@ -404,11 +410,12 @@ public final class MekanicalFactoryMultiblockData extends MultiblockData {
             accumulatedWork = 0;
             fanCompletionPlan = null;
 
-            ExecutionPlan nextPlan = reselect ? null : plan.repeat(level, inputSlots,
+            ExecutionPlan nextPlan = reselect || outputLocks.enabled() ? null : plan.repeat(level, inputSlots,
                     activeInputFluidTanks()).orElse(null);
             if (nextPlan == null) {
                 nextPlan = SimulationRecipeResolver.resolve(level, activeCatalystSlots(),
-                        inputSlots, activeInputFluidTanks(), true, outputLocks, patternTarget).orElse(null);
+                        inputSlots, activeInputFluidTanks(), true, outputLocks, patternTarget,
+                        outputLocks.enabled() ? outputReservation() : null).orElse(null);
             }
             activePlan = nextPlan;
             inputsChangedDuringOperation = false;

@@ -63,11 +63,12 @@ public record OutputLocks(List<Item> items) {
                 }
             }
         }
-        return Optional.empty();
+        // Fall back only on the inputs that no marked recipe needs.
+        return findPlan.apply(RecipeTarget.ANY);
     }
 
     // A marked item stays in its own slot(s), even when other slots are empty.
-    // Unmarked byproducts and remainders may only use the unmarked slots.
+    // Other products, byproducts and remainders use the unmarked slots.
     boolean accepts(int index, Item item) {
         Item filter = get(index);
         return filter == Items.AIR ? !items.contains(item) : filter == item;

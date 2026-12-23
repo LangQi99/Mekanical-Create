@@ -93,8 +93,11 @@ public final class RecipeSelectionGameTests {
             var twoGold = goldOnly.with(3, Items.GOLD_INGOT);
             assertOutput(helper, SimulationRecipeResolver.resolveFanCompletion(level, fan, lava,
                     copperSlots, existing, false, twoGold).orElseThrow(), Items.GOLD_INGOT, 18);
-            helper.assertTrue(SimulationRecipeResolver.resolve(level, fan, lava, copperSlots, List.of(),
-                    false, OutputLocks.NONE.with(1, Items.DIAMOND)).isEmpty(), "Fan must wait for a valid lock");
+            assertOutput(helper, SimulationRecipeResolver.resolve(level, fan, lava, copperSlots, List.of(),
+                    false, OutputLocks.NONE.with(1, Items.DIAMOND)).orElseThrow(), Items.COPPER_INGOT, 18);
+            helper.assertTrue(SimulationRecipeResolver.resolveFanCompletion(level, fan, lava, copperSlots,
+                    List.of(ItemStack.EMPTY, new ItemStack(Items.GOLD_INGOT, 64)), false, goldOnly).isEmpty(),
+                    "Full gold output must not redirect its raw copper to copper ingots");
 
             var blocked = SimulationRecipeResolver.resolveFanCompletion(level, fan, lava, copperSlots,
                     List.of(new ItemStack(Items.COPPER_INGOT, 64), new ItemStack(Items.GOLD_INGOT),
@@ -171,6 +174,9 @@ public final class RecipeSelectionGameTests {
             assertOutput(helper, resolve.get(), Items.CLAY, 1);
             tank.setStackUnchecked(new FluidStack(Fluids.WATER, 200));
             assertOutput(helper, resolve.get(), Items.GRAVEL, 1);
+            var clayLock = OutputLocks.NONE.with(0, Items.CLAY);
+            helper.assertTrue(SimulationRecipeResolver.resolve(level, modules, inputs, List.of(tank),
+                    true, clayLock).isEmpty(), "Save sand and water for locked clay");
             tank.setStackUnchecked(new FluidStack(Fluids.WATER, 2_000));
             assertOutput(helper, resolve.get(), Items.CLAY, 1);
         });
@@ -343,8 +349,8 @@ public final class RecipeSelectionGameTests {
                 assertOutput(helper, plan, Items.OAK_PLANKS, 1);
                 plan.consume(inputs, List.of());
             }
-            helper.assertTrue(SimulationRecipeResolver.resolve(level, saw, ItemStack.EMPTY, inputs,
-                    List.of(), false, byproductLock).isEmpty(), "A byproduct cannot select the recipe");
+            assertOutput(helper, SimulationRecipeResolver.resolve(level, saw, ItemStack.EMPTY, inputs,
+                    List.of(), false, byproductLock).orElseThrow(), Items.OAK_PLANKS, 1);
             var plan = SimulationRecipeResolver.resolve(level, saw, ItemStack.EMPTY, inputs,
                     List.of(), false, stickLock).orElseThrow();
             helper.assertValueEqual(plan.itemResults().size(), 2, "Both declared outputs should survive");
@@ -361,7 +367,7 @@ public final class RecipeSelectionGameTests {
         helper.succeed();
     }
 
-    @GameTest(template = "empty", timeoutTicks = 300)
+    @GameTest(template = "empty", timeoutTicks = 450)
     public static void lockChangesCancelStaleWorkAndFullSlotsBlockWithoutSpilling(GameTestHelper helper) {
         BlockPos pos = new BlockPos(1, 1, 1);
         helper.setBlock(pos, ModBlocks.SIMULATION_CHAMBER.get());
@@ -472,6 +478,108 @@ public final class RecipeSelectionGameTests {
                     OutputLocks.NONE.with(0, Items.OAK_PLANKS)).orElseThrow(), Items.OAK_PLANKS, 1);
         });
         helper.succeed();
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 450)
+    public static void unrelatedButtonLeavesThePressRunning(GameTestHelper helper) {
+        BlockPos pos = new BlockPos(1, 1, 1);
+        helper.setBlock(pos, ModBlocks.SIMULATION_CHAMBER.get());
+        SimulationChamberBlockEntity chamber = helper.getBlockEntity(pos);
+        chamber.getModuleSlot().setStack(AllBlocks.MECHANICAL_PRESS.asStack());
+        chamber.setOutputLocks(OutputLocks.NONE.with(0, Items.BIRCH_BUTTON));
+        chamber.getEnergyContainer().setEnergy(100_000);
+        var iron = chamber.getInputSlots().get(0);
+        var outputs = chamber.getOutputSlots();
+        helper.startSequence()
+                .thenExecuteAfter(20, () -> iron.setStack(new ItemStack(Items.IRON_INGOT, 2)))
+                .thenWaitUntil(() -> helper.assertValueEqual(outputs.get(1).getCount(), 2, "Missing iron sheets"))
+                .thenExecute(() -> {
+                    helper.assertTrue(outputs.get(0).isEmpty() && iron.isEmpty(), "Button slot must stay reserved");
+                    helper.assertTrue(outputs.get(1).getStack().is(AllItems.IRON_SHEET.get()), "Wrong output");
+                })
+                .thenSucceed();
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 450)
+    public static void lockedCapacityLeavesParallelSpaceForGold(GameTestHelper helper) {
+        BlockPos pos = new BlockPos(1, 1, 1);
+        helper.setBlock(pos, ModBlocks.BASIC_MEKANICAL_FACTORY.get());
+        SimulationChamberBlockEntity chamber = helper.getBlockEntity(pos);
+        chamber.getModuleSlot().setStack(AllBlocks.MECHANICAL_PRESS.asStack());
+        chamber.setOutputLocks(OutputLocks.NONE.with(0, AllItems.IRON_SHEET.get()));
+        chamber.getEnergyContainer().setEnergy(100_000);
+        var iron = chamber.getInputSlots().get(0);
+        var gold = chamber.getInputSlots().get(1);
+        var outputs = chamber.getOutputSlots();
+        outputs.get(0).setStackUnchecked(new ItemStack(AllItems.IRON_SHEET.get(), 63));
+        helper.startSequence()
+                .thenExecuteAfter(20, () -> {
+                    iron.setStack(new ItemStack(Items.IRON_INGOT, 6));
+                    gold.setStack(new ItemStack(Items.GOLD_INGOT, 2));
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(outputs.get(1).getCount(), 2, "Gold must not stall"))
+                .thenExecute(() -> {
+                    helper.assertTrue(outputs.get(1).getStack().is(AllItems.GOLDEN_SHEET.get()), "Wrong sheet");
+                    helper.assertValueEqual(outputs.get(0).getCount(), 64, "Only one iron sheet fits");
+                    helper.assertValueEqual(iron.getCount(), 5, "Waiting iron was spent");
+                    outputs.get(0).setStackUnchecked(ItemStack.EMPTY);
+                    chamber.getEnergyContainer().setEnergy(100_000);
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(outputs.get(0).getCount(), 5, "Did not resume"))
+                .thenSucceed();
+    }
+
+    @GameTest(template = "empty")
+    public static void missingIngredientProtectsOnlyItsOwnInputs(GameTestHelper helper) {
+        Level level = helper.getLevel();
+        var locked = crafting("target", Items.CHEST, Ingredient.of(Items.DIAMOND), Ingredient.of(Items.OAK_LOG));
+        var wood = crafting("wood", Items.OAK_PLANKS, Ingredient.of(Items.OAK_LOG));
+        var safe = crafting("safe", Items.STICK, Ingredient.of(Items.OAK_LOG, Items.BIRCH_LOG));
+        var locks = OutputLocks.NONE.with(1, Items.CHEST);
+        var crafter = AllBlocks.MECHANICAL_CRAFTER.asStack();
+        var oak = slot(Items.OAK_LOG, 2);
+        var birch = slot(Items.BIRCH_LOG, 2);
+        var inputs = List.of(oak, birch);
+        withRecipes(level.getRecipeManager(), List.of(locked, wood, safe), () -> {
+            var plan = SimulationRecipeResolver.resolve(level, crafter, ItemStack.EMPTY, inputs,
+                    List.of(), false, locks).orElseThrow();
+            assertOutput(helper, plan, Items.STICK, 1);
+            plan.consume(inputs, List.of());
+            var space = new FactoryOutputReservation(locks, 1,
+                    List.of(slot(Items.AIR, 0), slot(Items.AIR, 0), slot(Items.AIR, 0), slot(Items.AIR, 0)), List.of());
+            var batch = plan.stack(level, inputs, List.of(), 8, space);
+            helper.assertValueEqual(batch.operations(), 2, "Stack copies must not switch to protected oak");
+            helper.assertValueEqual(oak.getCount(), 2, "Do not touch the waiting logs");
+            helper.assertTrue(SimulationRecipeResolver.resolve(level, crafter, ItemStack.EMPTY, inputs,
+                    List.of(), false, locks).isEmpty(), "Wait for the missing diamond");
+            var ready = List.of(oak, slot(Items.DIAMOND, 1));
+            assertOutput(helper, SimulationRecipeResolver.resolve(level, crafter, ItemStack.EMPTY, ready,
+                    List.of(), false, locks).orElseThrow(), Items.CHEST, 1);
+        });
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty", timeoutTicks = 450)
+    public static void formedFactorySkipsFullTargetAndResumes(GameTestHelper helper) {
+        MekanicalFactoryControllerBlockEntity controller = buildFactory(helper);
+        helper.startSequence().thenIdle(20)
+                .thenWaitUntil(() -> helper.assertTrue(controller.getMultiblock().isFormed(), "Unformed"))
+                .thenExecute(() -> {
+                    controller.setOutputLocks(OutputLocks.NONE.with(0, AllItems.IRON_SHEET.get()));
+                    controller.getCatalystSlots().get(0).setStack(AllBlocks.MECHANICAL_PRESS.asStack());
+                    controller.getOutputSlots().get(0).setStack(new ItemStack(AllItems.IRON_SHEET.get(), 64));
+                    controller.getInputSlots().get(0).setStack(new ItemStack(Items.IRON_INGOT));
+                    controller.getInputSlots().get(1).setStack(new ItemStack(Items.GOLD_INGOT));
+                    controller.getEnergyContainer().setEnergy(100_000);
+                })
+                .thenWaitUntil(() -> helper.assertTrue(controller.getOutputSlots().get(1).getStack()
+                        .is(AllItems.GOLDEN_SHEET.get()), "Independent gold should be pressed"))
+                .thenExecuteAfter(10, () -> {
+                    helper.assertValueEqual(controller.getInputSlots().get(0).getCount(), 1, "Iron must wait");
+                    controller.getOutputSlots().get(0).setStack(ItemStack.EMPTY);
+                })
+                .thenWaitUntil(() -> helper.assertValueEqual(controller.getOutputSlots().get(0).getCount(), 1, "Resume"))
+                .thenSucceed();
     }
 
     @GameTest(template = "empty", timeoutTicks = 300)

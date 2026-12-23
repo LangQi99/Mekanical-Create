@@ -15,7 +15,7 @@ import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.registries.DeferredHolder;
 import net.neoforged.neoforge.registries.DeferredRegister;
 
-/** Registrations for the multiblock factory stress port. */
+/** Keep the original inline stress gauge and its inventory item loadable in existing saves. */
 public final class ModStress {
     public static final String STRESS_PORT_ID = "mekanical_factory_stress_port";
 

@@ -35,7 +35,5 @@ public final class ClientRenderers {
                 MachineShaftHubRenderer::new);
         FactoryAddons.extended().forEach(factory -> event.registerBlockEntityRenderer(
                 factory.tile().get(), MachineShaftHubRenderer::new));
-        event.registerBlockEntityRenderer(ModBlockEntities.FLUID_MEKANICAL_FACTORY.get(),
-                MachineShaftHubRenderer::new);
     }
 }

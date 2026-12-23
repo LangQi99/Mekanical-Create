@@ -10,13 +10,11 @@ import mekanism.common.inventory.slot.InputInventorySlot;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 
-public class MekanicalFactoryControllerBlockEntity extends MekanicalFactoryBlockEntity implements KineticMachine, OutputLockHost {
+public class MekanicalFactoryControllerBlockEntity extends MekanicalFactoryBlockEntity implements OutputLockHost {
     private OutputLocks outputLocks = OutputLocks.NONE;
     private RecipeTarget patternTarget = RecipeTarget.ANY;
-    private final MachineShaft shaft = new MachineShaft(this);
 
     public MekanicalFactoryControllerBlockEntity(BlockPos pos, BlockState state) {
         super(ModBlocks.FLUID_MEKANICAL_FACTORY, pos, state);
@@ -127,75 +125,10 @@ public class MekanicalFactoryControllerBlockEntity extends MekanicalFactoryBlock
     }
 
     @Override
-    public MachineShaft shaft() {
-        return shaft;
-    }
-
-    @Override
-    public void setLevel(Level level) {
-        super.setLevel(level);
-        shaft.setLevel(level);
-    }
-
-    @Override
-    public void setBlockState(BlockState state) {
-        shaft.updateBlockState(state);
-        super.setBlockState(state);
-    }
-
-    @Override
-    public void onChunkUnloaded() {
-        shaft.onChunkUnloaded();
-        super.onChunkUnloaded();
-    }
-
-    @Override
-    public void setRemoved() {
-        shaft.setRemoved();
-        super.setRemoved();
-    }
-
-    @Override
-    public void clearRemoved() {
-        super.clearRemoved();
-        shaft.clearRemoved();
-    }
-
-    @Override
-    protected void onUpdateClient() {
-        super.onUpdateClient();
-        shaft.tick();
-    }
-
-    @Override
-    public CompoundTag getReducedUpdateTag(HolderLookup.Provider provider) {
-        CompoundTag tag = super.getReducedUpdateTag(provider);
-        shaft.saveToMachine(tag, provider, true);
-        return tag;
-    }
-
-    @Override
-    public void handleUpdateTag(CompoundTag tag, HolderLookup.Provider provider) {
-        super.handleUpdateTag(tag, provider);
-        shaft.loadFromMachine(tag, provider, true);
-    }
-
-    @Override
-    protected boolean onUpdateServer() {
-        shaft.tick();
-        boolean needsPacket = super.onUpdateServer();
-        if (!getMultiblock().isFormed()) {
-            shaft.charge(null);
-        }
-        return needsPacket;
-    }
-
-    @Override
     public void saveAdditional(CompoundTag tag, HolderLookup.Provider provider) {
         super.saveAdditional(tag, provider);
         outputLocks.save(tag);
         patternTarget.save(tag, provider);
-        shaft.saveToMachine(tag, provider, false);
     }
 
     @Override
@@ -203,6 +136,5 @@ public class MekanicalFactoryControllerBlockEntity extends MekanicalFactoryBlock
         super.loadAdditional(tag, provider);
         outputLocks = OutputLocks.load(tag);
         patternTarget = RecipeTarget.load(tag, provider);
-        shaft.loadFromMachine(tag, provider, false);
     }
 }
