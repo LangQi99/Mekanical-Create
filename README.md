@@ -35,7 +35,9 @@
 
 </div>
 
-**[下载 0.4.0](https://github.com/LangQi99/Mekanical-Create/releases/tag/v0.4.0)** · [CurseForge](https://www.curseforge.com/minecraft/mc-mods/mekanical-create) · [Modrinth](https://modrinth.com/mod/mekanical-create) · [双语更新日志 / Changelog](docs/releases/0.4.0.md)
+**[1.21.1 NeoForge](https://github.com/LangQi99/Mekanical-Create/releases/download/v0.4.0/mekanicalcreate-0.4.0-mc1.21.1-neoforge.jar) · [1.20.1 Forge](https://github.com/LangQi99/Mekanical-Create/releases/download/v0.4.0/mekanicalcreate-0.4.0-mc1.20.1-forge.jar)** · [CurseForge](https://www.curseforge.com/minecraft/mc-mods/mekanical-create) · [Modrinth](https://modrinth.com/mod/mekanical-create) · [双语更新日志 / Changelog](docs/releases/0.4.0.md)
+
+本页介绍 **1.21.1 NeoForge**。[1.20.1 Forge 使用说明](https://github.com/LangQi99/Mekanical-Create/tree/v0.4.0-mc1.20.1)涵盖输出锁、轴供电、四档新工厂和堆叠核心。Forge 版 Extras 满堆叠每线 64 份，NeoForge 版每线 256 份。ME 样板订单仅在 1.21.1 提供。
 
 ## 核心功能
 
