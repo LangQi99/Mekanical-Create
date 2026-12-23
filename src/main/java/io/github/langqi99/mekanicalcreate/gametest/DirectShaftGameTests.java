@@ -158,7 +158,7 @@ public final class DirectShaftGameTests {
     }
 
     @GameTest(template = "empty", timeoutTicks = 120)
-    public static void fluidFactoryReceivesPowerAtTheControllerFace(GameTestHelper helper) {
+    public static void fluidFactoryUsesStoredEnergyWithoutAControllerShaft(GameTestHelper helper) {
         BlockPos controllerPos = new BlockPos(1, 2, 1);
         BlockPos motorPos = controllerPos.north();
         for (BlockPos pos : BlockPos.betweenClosed(new BlockPos(0, 1, 1), new BlockPos(2, 3, 3))) {
@@ -184,20 +184,20 @@ public final class DirectShaftGameTests {
                             "An unpowered fluid factory consumed work or energy");
                     helper.setBlock(motorPos, motorFacing(Direction.SOUTH));
                 })
-                .thenWaitUntil(() -> {
-                    helper.assertTrue(controller.getScaledProgress() > 0, "Direct shaft did not power the fluid factory");
-                    helper.assertTrue(controller.shaft().getOrCreateNetwork().calculateStress() == 1_024,
-                            "The formed controller should have one alternator load");
-                })
+                .thenIdle(20)
                 .thenExecute(() -> {
-                    helper.setBlock(motorPos, Blocks.AIR);
+                    helper.assertTrue(!(helper.getBlockState(controllerPos).getBlock()
+                                    instanceof com.simibubi.create.content.kinetics.base.IRotate),
+                            "Controller must not expose a shaft socket");
+                    helper.assertTrue(controller.getScaledProgress() == 0
+                                    && controller.getEnergyContainer().getEnergy().longValue() == 0,
+                            "An adjacent motor must not charge the controller");
                     controller.getEnergyContainer().setEnergy(mekanism.api.math.FloatingLong.create(50_000));
                 })
                 .thenIdle(4)
                 .thenExecute(() -> helper.assertTrue(controller.getMultiblock().isActive()
-                                && controller.shaft().getSpeed() == 0
                                 && controller.getEnergyContainer().getEnergy().longValue() < 50_000,
-                        "The fluid factory should continue on stored energy after disconnecting the shaft"))
+                        "The fluid factory must run from stored energy"))
                 .thenSucceed();
     }
 

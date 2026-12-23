@@ -15,7 +15,7 @@ import net.minecraftforge.eventbus.api.IEventBus;
 import net.minecraftforge.registries.DeferredRegister;
 import net.minecraftforge.registries.RegistryObject;
 
-/** Registrations for the multiblock factory stress port. */
+/** Keep the original inline stress gauge and its inventory item loadable in existing saves. */
 public final class ModStress {
     public static final String STRESS_PORT_ID = "mekanical_factory_stress_port";
 
